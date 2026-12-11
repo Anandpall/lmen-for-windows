@@ -138,6 +138,34 @@ namespace LmenV2.Services
             RefreshTimelineState();
         }
 
+        private static TimeSpan ExtrapolateTimelinePosition(
+            GlobalSystemMediaTransportControlsSessionTimelineProperties timeline,
+            TimeSpan duration,
+            bool isPlaying)
+        {
+            TimeSpan position = timeline.Position;
+            if (isPlaying && timeline.LastUpdatedTime > DateTimeOffset.MinValue)
+            {
+                TimeSpan elapsed = DateTimeOffset.UtcNow - timeline.LastUpdatedTime;
+                if (elapsed > TimeSpan.Zero)
+                {
+                    position += elapsed;
+                }
+            }
+
+            if (position < TimeSpan.Zero)
+            {
+                position = TimeSpan.Zero;
+            }
+
+            if (duration > TimeSpan.Zero && position > duration)
+            {
+                position = duration;
+            }
+
+            return position;
+        }
+
         private void RefreshTimelineState()
         {
             if (_currentSession == null) return;
@@ -146,10 +174,15 @@ namespace LmenV2.Services
                 var timeline = _currentSession.GetTimelineProperties();
                 if (timeline != null)
                 {
-                    CurrentTrack.Position = timeline.Position;
-                    CurrentTrack.Duration = timeline.EndTime > timeline.StartTime 
-                        ? (timeline.EndTime - timeline.StartTime) 
+                    var playbackInfo = _currentSession.GetPlaybackInfo();
+                    bool isPlaying = playbackInfo?.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing;
+                    TimeSpan duration = timeline.EndTime > timeline.StartTime
+                        ? (timeline.EndTime - timeline.StartTime)
                         : TimeSpan.Zero;
+                    TimeSpan position = ExtrapolateTimelinePosition(timeline, duration, isPlaying);
+
+                    CurrentTrack.Position = position;
+                    CurrentTrack.Duration = duration;
 
                     Application.Current?.Dispatcher.BeginInvoke(() =>
                     {
@@ -176,9 +209,12 @@ namespace LmenV2.Services
                 var mediaProps = await session.TryGetMediaPropertiesAsync();
                 var playbackInfo = session.GetPlaybackInfo();
                 var timeline = session.GetTimelineProperties();
-                TimeSpan position = timeline?.Position ?? TimeSpan.Zero;
+                bool isPlaying = playbackInfo?.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing;
                 TimeSpan duration = timeline != null && timeline.EndTime > timeline.StartTime 
                     ? (timeline.EndTime - timeline.StartTime) 
+                    : TimeSpan.Zero;
+                TimeSpan position = timeline != null
+                    ? ExtrapolateTimelinePosition(timeline, duration, isPlaying)
                     : TimeSpan.Zero;
 
                 if (mediaProps == null)
@@ -222,7 +258,6 @@ namespace LmenV2.Services
 
                 var palette = ColorExtractionService.ExtractPalette(bitmap);
 
-                bool isPlaying = playbackInfo?.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing;
                 var controls = playbackInfo?.Controls;
 
                 var newTrack = new MediaTrackInfo

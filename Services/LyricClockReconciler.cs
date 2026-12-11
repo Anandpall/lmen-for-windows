@@ -3,16 +3,35 @@ using System;
 namespace LmenV2.Services
 {
     /// <summary>
-    /// Reconciles the 60 FPS frame-driven lyric clock with slower, jittery media session playback reports.
-    /// Inspired by BitChord's monotonic LyricClockReconciler: protects smooth 60 FPS interpolation from
-    /// polling latency micro-rewinds while instantly snapping on real user seeks.
+    /// Reconciles the frame-driven lyric clock with slower, jittery media
+    /// session playback reports.
+    ///
+    /// Design (BitChord-style monotonic clock, minus the old runaway bug):
+    ///  - While playing, the displayed time advances locally every frame and
+    ///    is only ever *nudged* toward the reported position: small corrections
+    ///    pull it back gradually (rate-limited), so transport lag never causes
+    ///    visible rewinds, but a persistent offset can never accumulate.
+    ///  - Large disagreements (user seeks, track changes) snap instantly.
+    ///  - While paused, the reported position is adopted verbatim.
+    ///
+    /// The previous implementation returned max(displayed, reported), which
+    /// could only ever run ahead of the audio: every jittery report left the
+    /// lyrics permanently early and drifting further with each correction.
     /// </summary>
     public class LyricClockReconciler
     {
+        /// <summary>Disagreement beyond which we treat it as a seek and snap.</summary>
+        private const double SeekDiscontinuitySeconds = 1.25;
+
+        /// <summary>Within this error, leave the local clock untouched.</summary>
+        private const double DeadbandSeconds = 0.045;
+
+        /// <summary>Maximum correction rate while playing (seconds of drift fixed per real second).</summary>
+        private const double MaxCorrectionRate = 0.35;
+
         private TimeSpan _lastReported = TimeSpan.Zero;
         private DateTime _lastObservedUtc = DateTime.UtcNow;
         private bool _wasPlaying = false;
-        private const double SeekDiscontinuitySeconds = 1.25;
 
         public void Reset(TimeSpan initialPosition, bool isPlaying)
         {
@@ -28,19 +47,36 @@ namespace LmenV2.Services
             if (elapsed < TimeSpan.Zero) elapsed = TimeSpan.Zero;
 
             var expected = _lastReported + (_wasPlaying ? elapsed : TimeSpan.Zero);
-            bool discontinuity = !isPlaying || Math.Abs((reportedTime - expected).TotalSeconds) > SeekDiscontinuitySeconds;
+            double drift = (reportedTime - expected).TotalSeconds;
 
             _lastReported = reportedTime;
             _lastObservedUtc = now;
             _wasPlaying = isPlaying;
 
-            if (discontinuity)
+            if (!isPlaying)
             {
+                // Paused: trust the transport exactly so words freeze correctly.
                 return reportedTime;
             }
 
-            // Normal playback: keep strictly monotonic so transport lag never rewinds or hitches words
-            return displayedTime > reportedTime ? displayedTime : reportedTime;
+            if (Math.Abs(drift) > SeekDiscontinuitySeconds)
+            {
+                // Real seek / track change: snap.
+                return reportedTime;
+            }
+
+            double error = (reportedTime - displayedTime).TotalSeconds;
+            if (Math.Abs(error) <= DeadbandSeconds)
+            {
+                return displayedTime;
+            }
+
+            // Rate-limited pull toward the reported position. The caller also
+            // advances displayedTime locally each frame, so corrections blend
+            // in smoothly instead of teleporting words.
+            double maxStep = MaxCorrectionRate * Math.Max(0.05, elapsed.TotalSeconds);
+            double step = Math.Clamp(error, -maxStep, maxStep);
+            return displayedTime + TimeSpan.FromSeconds(step);
         }
     }
 }

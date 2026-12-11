@@ -13,6 +13,9 @@ namespace LmenV2.Rendering.Kinetic
     {
         private static readonly PixelShader Shader = LoadShader();
 
+        public static readonly DependencyProperty InputProperty =
+            RegisterPixelShaderSamplerProperty(nameof(Input), typeof(FisheyeEffect), 0);
+
         public static readonly DependencyProperty CenterProperty = DependencyProperty.Register(
             nameof(Center), typeof(Point), typeof(FisheyeEffect),
             new UIPropertyMetadata(new Point(0.5, 0.5), PixelShaderConstantCallback(0)));
@@ -28,9 +31,16 @@ namespace LmenV2.Rendering.Kinetic
         public FisheyeEffect()
         {
             PixelShader = Shader;
+            UpdateShaderValue(InputProperty);
             UpdateShaderValue(CenterProperty);
             UpdateShaderValue(StrengthProperty);
             UpdateShaderValue(AspectProperty);
+        }
+
+        public System.Windows.Media.Brush Input
+        {
+            get => (System.Windows.Media.Brush)GetValue(InputProperty);
+            set => SetValue(InputProperty, value);
         }
 
         public Point Center

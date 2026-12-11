@@ -33,6 +33,12 @@
     <None Remove="Rendering\Kinetic\Shaders\Fisheye.ps" />
     <Resource Include="Rendering\Kinetic\Shaders\Fisheye.ps" />
     <None Remove="Rendering\Kinetic\Shaders\Fisheye.fx" />
+    <None Remove="Rendering\Kinetic\Shaders\DirectionalBlur.ps" />
+    <Resource Include="Rendering\Kinetic\Shaders\DirectionalBlur.ps" />
+    <None Remove="Rendering\Kinetic\Shaders\DirectionalBlur.fx" />
+    <None Remove="Rendering\Shaders\LiquidGlass.ps" />
+    <Resource Include="Rendering\Shaders\LiquidGlass.ps" />
+    <None Remove="Rendering\Shaders\LiquidGlass.fx" />
   </ItemGroup>
 
 </Project>

@@ -62,8 +62,9 @@ namespace LmenV2.Rendering.Kinetic
             var p = CreateFallback(seed);
             p.Accents[0] = MakeVivid(dominant);
             p.Accents[1] = MakeVivid(accent);
-            // Third accent: rotate hue ~60 degrees
-            p.Accents[2] = RotateHue(p.Accents[0], 60.0);
+            // Third accent: the colour-theory opposite (complement) of the dominant
+            // tone, used for small highlights so the palette feels balanced.
+            p.Accents[2] = RotateHue(p.Accents[0], 180.0);
             p.BaseColor = Color.FromRgb(
                 (byte)Math.Clamp(dominant.R * 0.12, 8, 22),
                 (byte)Math.Clamp(dominant.G * 0.12, 8, 22),

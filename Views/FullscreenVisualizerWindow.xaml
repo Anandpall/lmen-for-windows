@@ -1,6 +1,7 @@
 <Window x:Class="LmenV2.Views.FullscreenVisualizerWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:helpers="clr-namespace:LmenV2.Helpers"
         Title="Lmen v2 - Ambient Visualizer"
         WindowStyle="None"
         AllowsTransparency="True"
@@ -20,29 +21,44 @@
         <!-- APPLE MINIMAL & LIQUID GLASS COMPONENT STYLES             -->
         <!-- ========================================================= -->
 
-        <!-- Apple Live Controls Slider Thumb -->
+        <!-- Apple Live Controls Slider Thumb (Liquid Glass droplet) -->
         <Style x:Key="AppleSliderThumb" TargetType="{x:Type Thumb}">
             <Setter Property="SnapsToDevicePixels" Value="true"/>
             <Setter Property="OverridesDefaultStyle" Value="true"/>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="{x:Type Thumb}">
-                        <Border x:Name="thumbBorder"
-                                Width="14" Height="14"
-                                CornerRadius="7"
-                                Background="#FFFFFFFF"
-                                BorderBrush="#30000000"
-                                BorderThickness="1">
-                            <Border.Effect>
-                                <DropShadowEffect Color="#000000" BlurRadius="5" ShadowDepth="1.5" Opacity="0.35"/>
-                            </Border.Effect>
-                        </Border>
+                        <Grid Width="14" Height="14">
+                            <Border x:Name="thumbBorder"
+                                    CornerRadius="7"
+                                    BorderBrush="#80FFFFFF"
+                                    BorderThickness="0.8">
+                                <Border.Background>
+                                    <LinearGradientBrush StartPoint="0,0" EndPoint="0.4,1">
+                                        <GradientStop Color="#FFFFFFFF" Offset="0"/>
+                                        <GradientStop Color="#F2F6FAFF" Offset="0.55"/>
+                                        <GradientStop Color="#E2DCE4F2" Offset="1"/>
+                                    </LinearGradientBrush>
+                                </Border.Background>
+                                <Border.Effect>
+                                    <DropShadowEffect Color="#000000" BlurRadius="6" ShadowDepth="1.5" Opacity="0.38"/>
+                                </Border.Effect>
+                            </Border>
+                            <Border CornerRadius="6" Margin="2,1.5,2,6" IsHitTestVisible="False">
+                                <Border.Background>
+                                    <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                                        <GradientStop Color="#99FFFFFF" Offset="0"/>
+                                        <GradientStop Color="#00FFFFFF" Offset="1"/>
+                                    </LinearGradientBrush>
+                                </Border.Background>
+                            </Border>
+                        </Grid>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="thumbBorder" Property="Background" Value="#FFF5F5F5"/>
+                                <Setter TargetName="thumbBorder" Property="BorderBrush" Value="#FFFFFFFF"/>
                             </Trigger>
                             <Trigger Property="IsDragging" Value="True">
-                                <Setter TargetName="thumbBorder" Property="Background" Value="#FFE0E0E0"/>
+                                <Setter TargetName="thumbBorder" Property="Opacity" Value="0.92"/>
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -62,7 +78,9 @@
                         <Grid VerticalAlignment="Center">
                             <Border Height="4"
                                     CornerRadius="2"
-                                    Background="#25FFFFFF"
+                                    Background="#2EFFFFFF"
+                                    BorderBrush="#20FFFFFF"
+                                    BorderThickness="0.5"
                                     VerticalAlignment="Center"/>
                             <Track x:Name="PART_Track">
                                 <Track.DecreaseRepeatButton>
@@ -71,8 +89,14 @@
                                             <ControlTemplate>
                                                 <Border Height="4"
                                                         CornerRadius="2"
-                                                        Background="#99FFFFFF"
-                                                        VerticalAlignment="Center"/>
+                                                        VerticalAlignment="Center">
+                                                    <Border.Background>
+                                                        <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                                                            <GradientStop Color="#E8FFFFFF" Offset="0"/>
+                                                            <GradientStop Color="#B0E8EEF8" Offset="1"/>
+                                                        </LinearGradientBrush>
+                                                    </Border.Background>
+                                                </Border>
                                             </ControlTemplate>
                                         </RepeatButton.Template>
                                     </RepeatButton>
@@ -96,12 +120,12 @@
             </Setter>
         </Style>
 
-        <!-- Apple Liquid Glass Pill Button: translucent fill, specular sheen, rim light, springy content -->
+        <!-- Apple Liquid Glass Pill Button: real optical refraction, dispersion, Fresnel & dual glare -->
         <Style x:Key="FrostedPillButton" TargetType="Button">
-            <Setter Property="Background" Value="#1EFFFFFF"/>
+            <Setter Property="Background" Value="Transparent"/>
             <Setter Property="Foreground" Value="#FFFFFFFF"/>
-            <Setter Property="BorderThickness" Value="1"/>
-            <Setter Property="BorderBrush" Value="#30FFFFFF"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="BorderBrush" Value="Transparent"/>
             <Setter Property="Cursor" Value="Hand"/>
             <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
             <Setter Property="HorizontalContentAlignment" Value="Center"/>
@@ -109,38 +133,30 @@
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
                         <Grid>
-                            <!-- Glass body: casts the soft ambient shadow -->
-                            <Border x:Name="fill"
-                                    CornerRadius="999"
-                                    Background="{TemplateBinding Background}">
+                            <!-- Ambient contact shadow -->
+                            <Border CornerRadius="999" Background="#01000000" IsHitTestVisible="False">
                                 <Border.Effect>
-                                    <DropShadowEffect Color="#000000" BlurRadius="20" ShadowDepth="3" Direction="270" Opacity="0.38"/>
+                                    <DropShadowEffect Color="#000000" BlurRadius="20" ShadowDepth="4" Direction="270" Opacity="0.42"/>
                                 </Border.Effect>
                             </Border>
 
-                            <!-- Specular sheen across the top half -->
-                            <Border x:Name="sheen" CornerRadius="999" IsHitTestVisible="False" Opacity="0.85">
-                                <Border.Background>
-                                    <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                                        <GradientStop Color="#33FFFFFF" Offset="0"/>
-                                        <GradientStop Color="#0AFFFFFF" Offset="0.5"/>
-                                        <GradientStop Color="#00000000" Offset="1"/>
-                                    </LinearGradientBrush>
-                                </Border.Background>
-                            </Border>
+                            <!-- Optical Liquid Glass plate -->
+                            <Border x:Name="glassPlate"
+                                    CornerRadius="999"
+                                    Background="#01FFFFFF"
+                                    IsHitTestVisible="False"
+                                    helpers:LiquidGlassBinder.Enable="True"
+                                    helpers:LiquidGlassBinder.Preset="DarkChip"
+                                    helpers:LiquidGlassBinder.CornerRadius="-1"
+                                    helpers:LiquidGlassBinder.BackdropName="TvBackdropHost"/>
 
-                            <!-- Rim light + content -->
+                            <!-- Optional dynamic tint & content -->
                             <Border x:Name="rim"
                                     CornerRadius="999"
+                                    Background="{TemplateBinding Background}"
+                                    BorderBrush="{TemplateBinding BorderBrush}"
                                     BorderThickness="{TemplateBinding BorderThickness}"
                                     Padding="{TemplateBinding Padding}">
-                                <Border.BorderBrush>
-                                    <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                                        <GradientStop Color="#59FFFFFF" Offset="0"/>
-                                        <GradientStop Color="#16FFFFFF" Offset="0.55"/>
-                                        <GradientStop Color="#0AFFFFFF" Offset="1"/>
-                                    </LinearGradientBrush>
-                                </Border.BorderBrush>
                                 <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
                                                   VerticalAlignment="Center"
                                                   RenderTransformOrigin="0.5,0.5">
@@ -152,8 +168,7 @@
                         </Grid>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="fill" Property="Background" Value="#2BFFFFFF"/>
-                                <Setter TargetName="sheen" Property="Opacity" Value="1.0"/>
+                                <Setter TargetName="glassPlate" Property="helpers:LiquidGlassBinder.TintColor" Value="#46FFFFFF"/>
                                 <Trigger.EnterActions>
                                     <BeginStoryboard>
                                         <Storyboard>
@@ -180,8 +195,7 @@
                                 </Trigger.ExitActions>
                             </Trigger>
                             <Trigger Property="IsPressed" Value="True">
-                                <Setter TargetName="fill" Property="Background" Value="#3DFFFFFF"/>
-                                <Setter TargetName="sheen" Property="Opacity" Value="1.0"/>
+                                <Setter TargetName="glassPlate" Property="helpers:LiquidGlassBinder.TintColor" Value="#60FFFFFF"/>
                                 <Trigger.EnterActions>
                                     <BeginStoryboard>
                                         <Storyboard>
@@ -216,12 +230,12 @@
             </Setter>
         </Style>
 
-        <!-- Smooth Edged Rectangle Glass Button (Modern Rounded Rectangle, Never Oval) -->
+        <!-- Smooth Edged Rectangle Liquid Glass Button (Squircle Rounded Rectangle) -->
         <Style x:Key="SmoothRectGlassButton" TargetType="Button">
-            <Setter Property="Background" Value="#1CFFFFFF"/>
+            <Setter Property="Background" Value="Transparent"/>
             <Setter Property="Foreground" Value="#FFFFFFFF"/>
-            <Setter Property="BorderThickness" Value="1"/>
-            <Setter Property="BorderBrush" Value="#32FFFFFF"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="BorderBrush" Value="Transparent"/>
             <Setter Property="Cursor" Value="Hand"/>
             <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
             <Setter Property="HorizontalContentAlignment" Value="Center"/>
@@ -229,38 +243,27 @@
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
                         <Grid>
-                            <!-- Glass body with subtle shadow -->
-                            <Border x:Name="fill"
-                                    CornerRadius="8"
-                                    Background="{TemplateBinding Background}">
+                            <!-- Ambient contact shadow -->
+                            <Border CornerRadius="10" Background="#01000000" IsHitTestVisible="False">
                                 <Border.Effect>
-                                    <DropShadowEffect Color="#000000" BlurRadius="14" ShadowDepth="2" Direction="270" Opacity="0.35"/>
+                                    <DropShadowEffect Color="#000000" BlurRadius="16" ShadowDepth="3" Direction="270" Opacity="0.38"/>
                                 </Border.Effect>
                             </Border>
 
-                            <!-- Specular sheen across the top half -->
-                            <Border x:Name="sheen" CornerRadius="8" IsHitTestVisible="False" Opacity="0.85">
-                                <Border.Background>
-                                    <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                                        <GradientStop Color="#30FFFFFF" Offset="0"/>
-                                        <GradientStop Color="#0AFFFFFF" Offset="0.5"/>
-                                        <GradientStop Color="#00000000" Offset="1"/>
-                                    </LinearGradientBrush>
-                                </Border.Background>
-                            </Border>
+                            <!-- Optical Liquid Glass plate -->
+                            <Border x:Name="glassPlate"
+                                    CornerRadius="10"
+                                    Background="#01FFFFFF"
+                                    IsHitTestVisible="False"
+                                    helpers:LiquidGlassBinder.Enable="True"
+                                    helpers:LiquidGlassBinder.Preset="DarkChip"
+                                    helpers:LiquidGlassBinder.CornerRadius="10"
+                                    helpers:LiquidGlassBinder.BackdropName="TvBackdropHost"/>
 
-                            <!-- Rim light border + content -->
+                            <!-- Content -->
                             <Border x:Name="rim"
-                                    CornerRadius="8"
-                                    BorderThickness="{TemplateBinding BorderThickness}"
+                                    CornerRadius="10"
                                     Padding="{TemplateBinding Padding}">
-                                <Border.BorderBrush>
-                                    <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                                        <GradientStop Color="#50FFFFFF" Offset="0"/>
-                                        <GradientStop Color="#18FFFFFF" Offset="0.55"/>
-                                        <GradientStop Color="#0AFFFFFF" Offset="1"/>
-                                    </LinearGradientBrush>
-                                </Border.BorderBrush>
                                 <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
                                                   VerticalAlignment="Center"
                                                   RenderTransformOrigin="0.5,0.5">
@@ -272,11 +275,10 @@
                         </Grid>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="fill" Property="Background" Value="#2BFFFFFF"/>
-                                <Setter TargetName="sheen" Property="Opacity" Value="1.0"/>
+                                <Setter TargetName="glassPlate" Property="helpers:LiquidGlassBinder.TintColor" Value="#28FFFFFF"/>
                             </Trigger>
                             <Trigger Property="IsPressed" Value="True">
-                                <Setter TargetName="fill" Property="Opacity" Value="0.75"/>
+                                <Setter TargetName="glassPlate" Property="helpers:LiquidGlassBinder.TintColor" Value="#42FFFFFF"/>
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -284,39 +286,25 @@
             </Setter>
         </Style>
 
-        <!-- Apple Liquid Glass Panel: luminous top edge, gradient rim, deep ambient shadow -->
+        <!-- Apple Liquid Glass Panel: deep ambient shadow; optical plate lives inside -->
         <Style x:Key="LiquidGlassPanel" TargetType="Border">
             <Setter Property="CornerRadius" Value="24"/>
-            <Setter Property="BorderThickness" Value="1"/>
-            <Setter Property="BorderBrush">
-                <Setter.Value>
-                    <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                        <GradientStop Color="#4DFFFFFF" Offset="0"/>
-                        <GradientStop Color="#17FFFFFF" Offset="0.5"/>
-                        <GradientStop Color="#0DFFFFFF" Offset="1"/>
-                    </LinearGradientBrush>
-                </Setter.Value>
-            </Setter>
-            <Setter Property="Background">
-                <Setter.Value>
-                    <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                        <GradientStop Color="#F0161016" Offset="0"/>
-                        <GradientStop Color="#E60D090C" Offset="1"/>
-                    </LinearGradientBrush>
-                </Setter.Value>
-            </Setter>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Background" Value="Transparent"/>
             <Setter Property="Effect">
                 <Setter.Value>
-                    <DropShadowEffect Color="#000000" BlurRadius="42" ShadowDepth="10" Direction="270" Opacity="0.55"/>
+                    <DropShadowEffect Color="#000000" BlurRadius="44" ShadowDepth="12" Direction="270" Opacity="0.58"/>
                 </Setter.Value>
             </Setter>
         </Style>
 
         <!-- ========================================================= -->
-        <!-- LYRICS STAGE CHIP BUTTONS (dark sticker pills, hot-pink rim) -->
+        <!-- LYRICS STAGE CHIP BUTTONS (Apple Liquid Glass pills)      -->
         <!-- ========================================================= -->
         <Style x:Key="LyricsChipButton" TargetType="Button">
-            <Setter Property="Foreground" Value="#F2FFFFFF"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="BorderBrush" Value="Transparent"/>
+            <Setter Property="Foreground" Value="#F5FFFFFF"/>
             <Setter Property="FontSize" Value="10.5"/>
             <Setter Property="FontWeight" Value="Bold"/>
             <Setter Property="Padding" Value="12,6"/>
@@ -329,30 +317,31 @@
                             <Grid.RenderTransform>
                                 <ScaleTransform x:Name="chipScale" ScaleX="1" ScaleY="1"/>
                             </Grid.RenderTransform>
-                            <Border x:Name="chipFill" CornerRadius="999">
-                                <Border.Background>
-                                    <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                                        <GradientStop Color="#E6100A12" Offset="0"/>
-                                        <GradientStop Color="#D9080509" Offset="1"/>
-                                    </LinearGradientBrush>
-                                </Border.Background>
+                            <Border CornerRadius="999" Background="#01000000" IsHitTestVisible="False">
                                 <Border.Effect>
-                                    <DropShadowEffect Color="#000000" BlurRadius="14" ShadowDepth="2" Opacity="0.38"/>
+                                    <DropShadowEffect Color="#000000" BlurRadius="16" ShadowDepth="3" Opacity="0.40"/>
                                 </Border.Effect>
                             </Border>
+                            <Border x:Name="glassPlate"
+                                    CornerRadius="999"
+                                    Background="#01FFFFFF"
+                                    IsHitTestVisible="False"
+                                    helpers:LiquidGlassBinder.Enable="True"
+                                    helpers:LiquidGlassBinder.Preset="DarkChip"
+                                    helpers:LiquidGlassBinder.CornerRadius="-1"
+                                    helpers:LiquidGlassBinder.BackdropName="TvBackdropHost"/>
                             <Border x:Name="chipRim"
                                     CornerRadius="999"
                                     BorderThickness="1"
-                                    BorderBrush="#3DFF4D80"
-                                    Background="#00000000"
+                                    BorderBrush="{TemplateBinding BorderBrush}"
+                                    Background="{TemplateBinding Background}"
                                     Padding="{TemplateBinding Padding}">
                                 <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
                             </Border>
                         </Grid>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="chipRim" Property="BorderBrush" Value="#B8FF4D80"/>
-                                <Setter TargetName="chipRim" Property="Background" Value="#2EFF4D80"/>
+                                <Setter TargetName="glassPlate" Property="helpers:LiquidGlassBinder.TintColor" Value="#4AFF4D80"/>
                                 <Setter Property="Foreground" Value="#FFFFFFFF"/>
                                 <Trigger.EnterActions>
                                     <BeginStoryboard>
@@ -380,7 +369,7 @@
                                 </Trigger.ExitActions>
                             </Trigger>
                             <Trigger Property="IsPressed" Value="True">
-                                <Setter TargetName="chipRim" Property="Background" Value="#4DFF4D80"/>
+                                <Setter TargetName="glassPlate" Property="helpers:LiquidGlassBinder.TintColor" Value="#6EFF4D80"/>
                             </Trigger>
                             <Trigger Property="IsEnabled" Value="False">
                                 <Setter Property="Opacity" Value="0.45"/>
@@ -391,7 +380,7 @@
             </Setter>
         </Style>
 
-        <!-- Primary (filled hot-pink) variant for exiting lyrics -->
+        <!-- Primary (tinted coral Liquid Glass) variant for exiting lyrics/motion -->
         <Style x:Key="LyricsExitChipButton" TargetType="Button">
             <Setter Property="Foreground" Value="#FFFFFFFF"/>
             <Setter Property="FontSize" Value="10.5"/>
@@ -406,30 +395,29 @@
                             <Grid.RenderTransform>
                                 <ScaleTransform x:Name="exitScale" ScaleX="1" ScaleY="1"/>
                             </Grid.RenderTransform>
-                            <Border x:Name="exitFill" CornerRadius="999">
-                                <Border.Background>
-                                    <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                                        <GradientStop Color="#FFFF3D71" Offset="0"/>
-                                        <GradientStop Color="#FFE01E52" Offset="1"/>
-                                    </LinearGradientBrush>
-                                </Border.Background>
+                            <Border CornerRadius="999" Background="#01000000" IsHitTestVisible="False">
                                 <Border.Effect>
-                                    <DropShadowEffect Color="#FF2D63" BlurRadius="18" ShadowDepth="0" Opacity="0.55"/>
+                                    <DropShadowEffect Color="#FF2D63" BlurRadius="18" ShadowDepth="2" Opacity="0.55"/>
                                 </Border.Effect>
                             </Border>
+                            <Border x:Name="glassPlate"
+                                    CornerRadius="999"
+                                    Background="#01FFFFFF"
+                                    IsHitTestVisible="False"
+                                    helpers:LiquidGlassBinder.Enable="True"
+                                    helpers:LiquidGlassBinder.Preset="DarkCoralChip"
+                                    helpers:LiquidGlassBinder.CornerRadius="-1"
+                                    helpers:LiquidGlassBinder.BackdropName="TvBackdropHost"/>
                             <Border x:Name="exitRim"
                                     CornerRadius="999"
-                                    BorderThickness="1"
-                                    BorderBrush="#66FFFFFF"
-                                    Background="#00000000"
+                                    Background="Transparent"
                                     Padding="{TemplateBinding Padding}">
                                 <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
                             </Border>
                         </Grid>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="exitFill" Property="Opacity" Value="1.0"/>
-                                <Setter TargetName="exitRim" Property="BorderBrush" Value="#AAFFFFFF"/>
+                                <Setter TargetName="glassPlate" Property="helpers:LiquidGlassBinder.TintColor" Value="#E6FF3D74"/>
                                 <Trigger.EnterActions>
                                     <BeginStoryboard>
                                         <Storyboard>
@@ -448,7 +436,7 @@
                                 </Trigger.ExitActions>
                             </Trigger>
                             <Trigger Property="IsPressed" Value="True">
-                                <Setter TargetName="exitFill" Property="Opacity" Value="0.85"/>
+                                <Setter TargetName="glassPlate" Property="helpers:LiquidGlassBinder.TintColor" Value="#CCDE184E"/>
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -458,12 +446,12 @@
 
 
 
-        <!-- Floating Transport Circular Frosted Glass Button (Shuffle, Prev, Next, Repeat) - Refined & Compact -->
+        <!-- Floating Transport Circular Liquid Glass Button (Shuffle, Prev, Next, Repeat) -->
         <Style x:Key="TransportCircleButton" TargetType="Button">
-            <Setter Property="Background" Value="#18FFFFFF"/>
-            <Setter Property="Foreground" Value="#E0FFFFFF"/>
-            <Setter Property="BorderThickness" Value="1"/>
-            <Setter Property="BorderBrush" Value="#22FFFFFF"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Foreground" Value="#EBFFFFFF"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="BorderBrush" Value="Transparent"/>
             <Setter Property="Width" Value="38"/>
             <Setter Property="Height" Value="38"/>
             <Setter Property="Cursor" Value="Hand"/>
@@ -471,24 +459,29 @@
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
-                        <Border x:Name="circle"
-                                Background="{TemplateBinding Background}"
-                                BorderBrush="{TemplateBinding BorderBrush}"
-                                BorderThickness="{TemplateBinding BorderThickness}"
-                                CornerRadius="19">
-                            <Border.Effect>
-                                <DropShadowEffect Color="#000000" BlurRadius="12" ShadowDepth="2" Opacity="0.25"/>
-                            </Border.Effect>
+                        <Grid>
+                            <Border CornerRadius="19" Background="#01000000" IsHitTestVisible="False">
+                                <Border.Effect>
+                                    <DropShadowEffect Color="#000000" BlurRadius="14" ShadowDepth="2" Opacity="0.32"/>
+                                </Border.Effect>
+                            </Border>
+                            <Border x:Name="glassPlate"
+                                    CornerRadius="19"
+                                    Background="#01FFFFFF"
+                                    IsHitTestVisible="False"
+                                    helpers:LiquidGlassBinder.Enable="True"
+                                    helpers:LiquidGlassBinder.Preset="DarkCircle"
+                                    helpers:LiquidGlassBinder.CornerRadius="-1"
+                                    helpers:LiquidGlassBinder.BackdropName="TvBackdropHost"/>
                             <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                        </Border>
+                        </Grid>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="circle" Property="Background" Value="#2DFFFFFF"/>
-                                <Setter TargetName="circle" Property="BorderBrush" Value="#40FFFFFF"/>
+                                <Setter TargetName="glassPlate" Property="helpers:LiquidGlassBinder.TintColor" Value="#2AFFFFFF"/>
                                 <Setter Property="Foreground" Value="#FFFFFFFF"/>
                             </Trigger>
                             <Trigger Property="IsPressed" Value="True">
-                                <Setter TargetName="circle" Property="Background" Value="#45FFFFFF"/>
+                                <Setter TargetName="glassPlate" Property="helpers:LiquidGlassBinder.TintColor" Value="#44FFFFFF"/>
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -496,12 +489,12 @@
             </Setter>
         </Style>
 
-        <!-- Apple Hero Play/Pause Button (Refined Center Circle) -->
+        <!-- Apple Hero Play/Pause Liquid Glass Button (Refined Center Circle) -->
         <Style x:Key="TransportHeroPlayButton" TargetType="Button">
-            <Setter Property="Background" Value="#2EFFFFFF"/>
+            <Setter Property="Background" Value="Transparent"/>
             <Setter Property="Foreground" Value="#FFFFFFFF"/>
-            <Setter Property="BorderThickness" Value="1"/>
-            <Setter Property="BorderBrush" Value="#3CFFFFFF"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="BorderBrush" Value="Transparent"/>
             <Setter Property="Width" Value="54"/>
             <Setter Property="Height" Value="54"/>
             <Setter Property="Cursor" Value="Hand"/>
@@ -509,23 +502,28 @@
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
-                        <Border x:Name="circle"
-                                Background="{TemplateBinding Background}"
-                                BorderBrush="{TemplateBinding BorderBrush}"
-                                BorderThickness="{TemplateBinding BorderThickness}"
-                                CornerRadius="27">
-                            <Border.Effect>
-                                <DropShadowEffect Color="#000000" BlurRadius="18" ShadowDepth="3" Opacity="0.32"/>
-                            </Border.Effect>
+                        <Grid>
+                            <Border CornerRadius="27" Background="#01000000" IsHitTestVisible="False">
+                                <Border.Effect>
+                                    <DropShadowEffect Color="#000000" BlurRadius="20" ShadowDepth="4" Opacity="0.38"/>
+                                </Border.Effect>
+                            </Border>
+                            <Border x:Name="glassPlate"
+                                    CornerRadius="27"
+                                    Background="#01FFFFFF"
+                                    IsHitTestVisible="False"
+                                    helpers:LiquidGlassBinder.Enable="True"
+                                    helpers:LiquidGlassBinder.Preset="DarkHeroCircle"
+                                    helpers:LiquidGlassBinder.CornerRadius="-1"
+                                    helpers:LiquidGlassBinder.BackdropName="TvBackdropHost"/>
                             <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                        </Border>
+                        </Grid>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="circle" Property="Background" Value="#42FFFFFF"/>
-                                <Setter TargetName="circle" Property="BorderBrush" Value="#55FFFFFF"/>
+                                <Setter TargetName="glassPlate" Property="helpers:LiquidGlassBinder.TintColor" Value="#32FFFFFF"/>
                             </Trigger>
                             <Trigger Property="IsPressed" Value="True">
-                                <Setter TargetName="circle" Property="Background" Value="#58FFFFFF"/>
+                                <Setter TargetName="glassPlate" Property="helpers:LiquidGlassBinder.TintColor" Value="#4CFFFFFF"/>
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -533,12 +531,12 @@
             </Setter>
         </Style>
 
-        <!-- Frosted Mini Circle Button (for ··· Options and ⚙ Settings) -->
+        <!-- Liquid Glass Mini Circle Button (for Options, Motion, Lyrics, Dropper) -->
         <Style x:Key="FrostedMiniCircleButton" TargetType="Button">
-            <Setter Property="Background" Value="#18FFFFFF"/>
-            <Setter Property="Foreground" Value="#D8FFFFFF"/>
-            <Setter Property="BorderThickness" Value="1"/>
-            <Setter Property="BorderBrush" Value="#22FFFFFF"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Foreground" Value="#E8FFFFFF"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="BorderBrush" Value="Transparent"/>
             <Setter Property="Width" Value="32"/>
             <Setter Property="Height" Value="32"/>
             <Setter Property="Cursor" Value="Hand"/>
@@ -546,28 +544,102 @@
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
-                        <Border x:Name="circle"
+                        <Grid>
+                            <Border CornerRadius="16" Background="#01000000" IsHitTestVisible="False">
+                                <Border.Effect>
+                                    <DropShadowEffect Color="#000000" BlurRadius="12" ShadowDepth="2" Opacity="0.28"/>
+                                </Border.Effect>
+                            </Border>
+                            <Border x:Name="glassPlate"
+                                    CornerRadius="16"
+                                    Background="#01FFFFFF"
+                                    IsHitTestVisible="False"
+                                    helpers:LiquidGlassBinder.Enable="True"
+                                    helpers:LiquidGlassBinder.Preset="DarkCircle"
+                                    helpers:LiquidGlassBinder.CornerRadius="-1"
+                                    helpers:LiquidGlassBinder.BackdropName="TvBackdropHost"/>
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="glassPlate" Property="helpers:LiquidGlassBinder.TintColor" Value="#2AFFFFFF"/>
+                                <Setter Property="Foreground" Value="#FFFFFFFF"/>
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="glassPlate" Property="helpers:LiquidGlassBinder.TintColor" Value="#44FFFFFF"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="glassPlate" Property="Opacity" Value="0.35"/>
+                                <Setter Property="Foreground" Value="#45FFFFFF"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Clean icon buttons inside the unified top-right Liquid Glass capsule -->
+        <Style x:Key="ToolbarCapsuleCircleButton" TargetType="Button">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Foreground" Value="#E8FFFFFF"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="BorderBrush" Value="Transparent"/>
+            <Setter Property="Width" Value="32"/>
+            <Setter Property="Height" Value="32"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="orb"
+                                CornerRadius="16"
                                 Background="{TemplateBinding Background}"
                                 BorderBrush="{TemplateBinding BorderBrush}"
-                                BorderThickness="{TemplateBinding BorderThickness}"
-                                CornerRadius="16">
-                            <Border.Effect>
-                                <DropShadowEffect Color="#000000" BlurRadius="10" ShadowDepth="2" Opacity="0.22"/>
-                            </Border.Effect>
+                                BorderThickness="1">
                             <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="circle" Property="Background" Value="#2DFFFFFF"/>
-                                <Setter TargetName="circle" Property="BorderBrush" Value="#40FFFFFF"/>
+                                <Setter TargetName="orb" Property="Background" Value="#28FFFFFF"/>
+                                <Setter TargetName="orb" Property="BorderBrush" Value="#50FFFFFF"/>
                                 <Setter Property="Foreground" Value="#FFFFFFFF"/>
                             </Trigger>
                             <Trigger Property="IsPressed" Value="True">
-                                <Setter TargetName="circle" Property="Background" Value="#45FFFFFF"/>
+                                <Setter TargetName="orb" Property="Background" Value="#40FFFFFF"/>
                             </Trigger>
-                            <Trigger Property="IsEnabled" Value="False">
-                                <Setter TargetName="circle" Property="Opacity" Value="0.32"/>
-                                <Setter Property="Foreground" Value="#45FFFFFF"/>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="ToolbarCapsuleCloseButton" TargetType="Button">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Foreground" Value="#E8FFFFFF"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="BorderBrush" Value="Transparent"/>
+            <Setter Property="Width" Value="32"/>
+            <Setter Property="Height" Value="32"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="orb"
+                                CornerRadius="16"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="1">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="orb" Property="Background" Value="#75E81123"/>
+                                <Setter TargetName="orb" Property="BorderBrush" Value="#95FF6B7B"/>
+                                <Setter Property="Foreground" Value="#FFFFFFFF"/>
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="orb" Property="Background" Value="#A5E81123"/>
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -578,7 +650,7 @@
         <!-- Volume Mute Button inside Expandable Capsule -->
         <Style x:Key="VolumeMuteButtonStyle" TargetType="Button">
             <Setter Property="Background" Value="Transparent"/>
-            <Setter Property="Foreground" Value="#D8FFFFFF"/>
+            <Setter Property="Foreground" Value="#E8FFFFFF"/>
             <Setter Property="BorderThickness" Value="0"/>
             <Setter Property="Width" Value="34"/>
             <Setter Property="Height" Value="34"/>
@@ -594,11 +666,11 @@
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="circle" Property="Background" Value="#25FFFFFF"/>
+                                <Setter TargetName="circle" Property="Background" Value="#28FFFFFF"/>
                                 <Setter Property="Foreground" Value="#FFFFFFFF"/>
                             </Trigger>
                             <Trigger Property="IsPressed" Value="True">
-                                <Setter TargetName="circle" Property="Background" Value="#40FFFFFF"/>
+                                <Setter TargetName="circle" Property="Background" Value="#42FFFFFF"/>
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -629,10 +701,10 @@
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="lineBorder" Property="Background" Value="#12FFFFFF"/>
+                                <Setter TargetName="lineBorder" Property="Background" Value="#16FFFFFF"/>
                             </Trigger>
                             <Trigger Property="IsPressed" Value="True">
-                                <Setter TargetName="lineBorder" Property="Background" Value="#22FFFFFF"/>
+                                <Setter TargetName="lineBorder" Property="Background" Value="#26FFFFFF"/>
                                 <Trigger.EnterActions>
                                     <BeginStoryboard>
                                         <Storyboard>
@@ -664,12 +736,12 @@
             </Setter>
         </Style>
 
-        <!-- Frosted Close Circle Button (Red Hover Highlight) -->
+        <!-- Liquid Glass Close Circle Button (Ruby Glass Hover Highlight) -->
         <Style x:Key="FrostedCloseCircleButton" TargetType="Button">
-            <Setter Property="Background" Value="#18FFFFFF"/>
-            <Setter Property="Foreground" Value="#D8FFFFFF"/>
-            <Setter Property="BorderThickness" Value="1"/>
-            <Setter Property="BorderBrush" Value="#22FFFFFF"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Foreground" Value="#E8FFFFFF"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="BorderBrush" Value="Transparent"/>
             <Setter Property="Width" Value="32"/>
             <Setter Property="Height" Value="32"/>
             <Setter Property="Cursor" Value="Hand"/>
@@ -677,24 +749,29 @@
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
-                        <Border x:Name="circle"
-                                Background="{TemplateBinding Background}"
-                                BorderBrush="{TemplateBinding BorderBrush}"
-                                BorderThickness="{TemplateBinding BorderThickness}"
-                                CornerRadius="16">
-                            <Border.Effect>
-                                <DropShadowEffect Color="#000000" BlurRadius="10" ShadowDepth="2" Opacity="0.22"/>
-                            </Border.Effect>
+                        <Grid>
+                            <Border CornerRadius="16" Background="#01000000" IsHitTestVisible="False">
+                                <Border.Effect>
+                                    <DropShadowEffect Color="#000000" BlurRadius="12" ShadowDepth="2" Opacity="0.28"/>
+                                </Border.Effect>
+                            </Border>
+                            <Border x:Name="glassPlate"
+                                    CornerRadius="16"
+                                    Background="#01FFFFFF"
+                                    IsHitTestVisible="False"
+                                    helpers:LiquidGlassBinder.Enable="True"
+                                    helpers:LiquidGlassBinder.Preset="DarkCloseCircle"
+                                    helpers:LiquidGlassBinder.CornerRadius="-1"
+                                    helpers:LiquidGlassBinder.BackdropName="TvBackdropHost"/>
                             <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                        </Border>
+                        </Grid>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="circle" Property="Background" Value="#5AE81123"/>
-                                <Setter TargetName="circle" Property="BorderBrush" Value="#90FF5555"/>
+                                <Setter TargetName="glassPlate" Property="helpers:LiquidGlassBinder.TintColor" Value="#AAE81123"/>
                                 <Setter Property="Foreground" Value="#FFFFFFFF"/>
                             </Trigger>
                             <Trigger Property="IsPressed" Value="True">
-                                <Setter TargetName="circle" Property="Background" Value="#77E81123"/>
+                                <Setter TargetName="glassPlate" Property="helpers:LiquidGlassBinder.TintColor" Value="#D8E81123"/>
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -705,7 +782,7 @@
         <!-- Color Swatch Circle Button (for Curated Palette & Dropper) -->
         <Style x:Key="ColorSwatchCircleButton" TargetType="Button">
             <Setter Property="BorderThickness" Value="1"/>
-            <Setter Property="BorderBrush" Value="#40FFFFFF"/>
+            <Setter Property="BorderBrush" Value="#48FFFFFF"/>
             <Setter Property="Cursor" Value="Hand"/>
             <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
             <Setter Property="Template">
@@ -732,20 +809,12 @@
             </Setter>
         </Style>
 
-        <!-- Color Dropper Pill Button Style (Liquid Glass with Top Specular Sheen) -->
+        <!-- Color Dropper Pill Button Style (Apple Liquid Glass) -->
         <Style x:Key="ColorDropperLiquidGlassButton" TargetType="Button">
-            <Setter Property="Background">
-                <Setter.Value>
-                    <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                        <GradientStop Color="#42FFFFFF" Offset="0"/>
-                        <GradientStop Color="#18FFFFFF" Offset="0.5"/>
-                        <GradientStop Color="#0DFFFFFF" Offset="1"/>
-                    </LinearGradientBrush>
-                </Setter.Value>
-            </Setter>
+            <Setter Property="Background" Value="Transparent"/>
             <Setter Property="Foreground" Value="#FFFFFFFF"/>
-            <Setter Property="BorderThickness" Value="1"/>
-            <Setter Property="BorderBrush" Value="#38FFFFFF"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="BorderBrush" Value="Transparent"/>
             <Setter Property="Cursor" Value="Hand"/>
             <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
             <Setter Property="HorizontalContentAlignment" Value="Center"/>
@@ -753,41 +822,28 @@
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
                         <Grid>
-                            <Border x:Name="fill"
-                                    CornerRadius="20"
-                                    Background="{TemplateBinding Background}"
-                                    BorderBrush="{TemplateBinding BorderBrush}"
-                                    BorderThickness="{TemplateBinding BorderThickness}">
+                            <Border CornerRadius="20" Background="#01000000" IsHitTestVisible="False">
                                 <Border.Effect>
-                                    <DropShadowEffect Color="#000000" BlurRadius="12" ShadowDepth="2" Opacity="0.30"/>
+                                    <DropShadowEffect Color="#000000" BlurRadius="14" ShadowDepth="3" Opacity="0.34"/>
                                 </Border.Effect>
                             </Border>
-                            <!-- Top Specular Highlight Sheen -->
-                            <Border CornerRadius="20" IsHitTestVisible="False" Margin="1,1,1,1">
-                                <Border.Background>
-                                    <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                                        <GradientStop Color="#28FFFFFF" Offset="0"/>
-                                        <GradientStop Color="#00FFFFFF" Offset="0.5"/>
-                                    </LinearGradientBrush>
-                                </Border.Background>
-                            </Border>
+                            <Border x:Name="glassPlate"
+                                    CornerRadius="20"
+                                    Background="#01FFFFFF"
+                                    IsHitTestVisible="False"
+                                    helpers:LiquidGlassBinder.Enable="True"
+                                    helpers:LiquidGlassBinder.Preset="DarkChip"
+                                    helpers:LiquidGlassBinder.CornerRadius="20"
+                                    helpers:LiquidGlassBinder.BackdropName="TvBackdropHost"
+                                    helpers:LiquidGlassBinder.TintColor="#18FFFFFF"/>
                             <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
                         </Grid>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="fill" Property="Background">
-                                    <Setter.Value>
-                                        <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                                            <GradientStop Color="#5AFFFFFF" Offset="0"/>
-                                            <GradientStop Color="#28FFFFFF" Offset="0.5"/>
-                                            <GradientStop Color="#14FFFFFF" Offset="1"/>
-                                        </LinearGradientBrush>
-                                    </Setter.Value>
-                                </Setter>
-                                <Setter TargetName="fill" Property="BorderBrush" Value="#55FFFFFF"/>
+                                <Setter TargetName="glassPlate" Property="helpers:LiquidGlassBinder.TintColor" Value="#34FFFFFF"/>
                             </Trigger>
                             <Trigger Property="IsPressed" Value="True">
-                                <Setter TargetName="fill" Property="Opacity" Value="0.82"/>
+                                <Setter TargetName="glassPlate" Property="helpers:LiquidGlassBinder.TintColor" Value="#4CFFFFFF"/>
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -807,18 +863,26 @@
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="{x:Type ContextMenu}">
-                        <Border x:Name="MenuBorder"
-                                Background="#EA150E18"
-                                BorderBrush="#40FFFFFF"
-                                BorderThickness="1"
-                                CornerRadius="16"
-                                Padding="6"
-                                MinWidth="220">
-                            <Border.Effect>
-                                <DropShadowEffect Color="#000000" BlurRadius="28" ShadowDepth="8" Opacity="0.55"/>
-                            </Border.Effect>
-                            <StackPanel IsItemsHost="True" KeyboardNavigation.DirectionalNavigation="Cycle"/>
-                        </Border>
+                        <Grid Margin="10">
+                            <Border CornerRadius="16" Background="#01000000" IsHitTestVisible="False">
+                                <Border.Effect>
+                                    <DropShadowEffect Color="#000000" BlurRadius="28" ShadowDepth="8" Opacity="0.58"/>
+                                </Border.Effect>
+                            </Border>
+                            <Border CornerRadius="16"
+                                    Background="#01FFFFFF"
+                                    IsHitTestVisible="False"
+                                    helpers:LiquidGlassBinder.Enable="True"
+                                    helpers:LiquidGlassBinder.Preset="DarkMenu"
+                                    helpers:LiquidGlassBinder.CornerRadius="16"/>
+                            <Border x:Name="MenuBorder"
+                                    Background="Transparent"
+                                    CornerRadius="16"
+                                    Padding="6"
+                                    MinWidth="220">
+                                <StackPanel IsItemsHost="True" KeyboardNavigation.DirectionalNavigation="Cycle"/>
+                            </Border>
+                        </Grid>
                     </ControlTemplate>
                 </Setter.Value>
             </Setter>
@@ -836,6 +900,8 @@
                     <ControlTemplate TargetType="{x:Type MenuItem}">
                         <Border x:Name="ItemBorder"
                                 Background="Transparent"
+                                BorderBrush="Transparent"
+                                BorderThickness="1"
                                 CornerRadius="10"
                                 Padding="12,0"
                                 Margin="0,1">
@@ -868,7 +934,15 @@
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsHighlighted" Value="True">
-                                <Setter TargetName="ItemBorder" Property="Background" Value="#30FFFFFF"/>
+                                <Setter TargetName="ItemBorder" Property="Background">
+                                    <Setter.Value>
+                                        <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                                            <GradientStop Color="#44FFFFFF" Offset="0"/>
+                                            <GradientStop Color="#22FFFFFF" Offset="1"/>
+                                        </LinearGradientBrush>
+                                    </Setter.Value>
+                                </Setter>
+                                <Setter TargetName="ItemBorder" Property="BorderBrush" Value="#3DFFFFFF"/>
                                 <Setter Property="Foreground" Value="#FFFFFFFF"/>
                             </Trigger>
                             <Trigger Property="IsEnabled" Value="False">
@@ -885,7 +959,7 @@
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="{x:Type Separator}">
-                        <Border Height="1" Background="#20FFFFFF" Margin="10,4"/>
+                        <Border Height="1" Background="#26FFFFFF" Margin="10,4"/>
                     </ControlTemplate>
                 </Setter.Value>
             </Setter>
@@ -971,18 +1045,25 @@
                 VerticalAlignment="Top"
                 Margin="0,18,22,0"
                 Panel.ZIndex="50"
-                Background="#24100A16"
-                BorderBrush="#35FFFFFF"
-                BorderThickness="1"
+                Background="Transparent"
+                BorderThickness="0"
                 CornerRadius="18"
-                Padding="6,4">
+                Padding="0">
             <Border.Effect>
-                <DropShadowEffect Color="#000000" BlurRadius="16" ShadowDepth="2" Opacity="0.45"/>
+                <DropShadowEffect Color="#000000" BlurRadius="18" ShadowDepth="3" Opacity="0.48"/>
             </Border.Effect>
-            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+            <Grid>
+                <Border CornerRadius="18"
+                        Background="#01FFFFFF"
+                        IsHitTestVisible="False"
+                        helpers:LiquidGlassBinder.Enable="True"
+                        helpers:LiquidGlassBinder.Preset="DarkCapsule"
+                        helpers:LiquidGlassBinder.CornerRadius="18"
+                        helpers:LiquidGlassBinder.BackdropName="TvBackdropHost"/>
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="6,4">
                 <!-- Settings (Gear) -->
                 <Button x:Name="TopGearButton"
-                        Style="{StaticResource FrostedMiniCircleButton}"
+                        Style="{StaticResource ToolbarCapsuleCircleButton}"
                         Margin="0,0,5,0"
                         Click="GearButton_Click"
                         AutomationProperties.Name="Settings and Options"
@@ -1041,7 +1122,7 @@
 
                 <!-- Minimize Button -->
                 <Button x:Name="MinimizeButton"
-                        Style="{StaticResource FrostedMiniCircleButton}"
+                        Style="{StaticResource ToolbarCapsuleCircleButton}"
                         Margin="0,0,5,0"
                         Click="Minimize_Click"
                         AutomationProperties.Name="Minimize"
@@ -1055,7 +1136,7 @@
 
                 <!-- Restore / Maximize Button -->
                 <Button x:Name="RestoreButton"
-                        Style="{StaticResource FrostedMiniCircleButton}"
+                        Style="{StaticResource ToolbarCapsuleCircleButton}"
                         Margin="0,0,5,0"
                         Click="ToggleRestore_Click"
                         AutomationProperties.Name="Restore Down"
@@ -1070,7 +1151,7 @@
 
                 <!-- Exit / Close Button -->
                 <Button x:Name="CloseButton"
-                        Style="{StaticResource FrostedCloseCircleButton}"
+                        Style="{StaticResource ToolbarCapsuleCloseButton}"
                         Click="Close_Click"
                         AutomationProperties.Name="Close Visualizer"
                         ToolTip="Close Visualizer">
@@ -1080,7 +1161,8 @@
                                VerticalAlignment="Center"
                                HorizontalAlignment="Center"/>
                 </Button>
-            </StackPanel>
+                </StackPanel>
+            </Grid>
         </Border>
 
         <!-- ========================================================= -->
@@ -1148,20 +1230,28 @@
                             VerticalAlignment="Top"
                             Margin="14"
                             CornerRadius="10"
-                            Background="#65000000"
-                            BorderBrush="#25FFFFFF"
-                            BorderThickness="1"
-                            Padding="7,3.5"
+                            Background="Transparent"
+                            BorderThickness="0"
+                            Padding="0"
                             Visibility="Collapsed"
                             Cursor="Hand"
                             MouseLeftButtonDown="MotionBadge_MouseLeftButtonDown">
                         <Border.Effect>
-                            <DropShadowEffect Color="#000000" BlurRadius="8" ShadowDepth="1" Opacity="0.5"/>
+                            <DropShadowEffect Color="#000000" BlurRadius="10" ShadowDepth="2" Opacity="0.50"/>
                         </Border.Effect>
-                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                            <TextBlock Text="▶" FontSize="8" Foreground="#D0FFFFFF" Margin="0,0,5,0" VerticalAlignment="Center"/>
-                            <TextBlock Text="MOTION" FontSize="9" FontWeight="Bold" Foreground="#D0FFFFFF" VerticalAlignment="Center"/>
-                        </StackPanel>
+                        <Grid>
+                            <Border CornerRadius="10"
+                                    Background="#01FFFFFF"
+                                    IsHitTestVisible="False"
+                                    helpers:LiquidGlassBinder.Enable="True"
+                                    helpers:LiquidGlassBinder.Preset="DarkChip"
+                                    helpers:LiquidGlassBinder.CornerRadius="10"
+                                    helpers:LiquidGlassBinder.TintColor="#66000000"/>
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="7,3.5">
+                                <TextBlock Text="▶" FontSize="8" Foreground="#E0FFFFFF" Margin="0,0,5,0" VerticalAlignment="Center"/>
+                                <TextBlock Text="MOTION" FontSize="9" FontWeight="Bold" Foreground="#E0FFFFFF" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Grid>
                     </Border>
                 </Grid>
             </Border>
@@ -1400,9 +1490,8 @@
                     Height="36"
                     Width="36"
                     CornerRadius="18"
-                    Background="#18FFFFFF"
-                    BorderBrush="#28FFFFFF"
-                    BorderThickness="1"
+                    Background="Transparent"
+                    BorderThickness="0"
                     ClipToBounds="True"
                     MouseEnter="VolumeControl_MouseEnter"
                     MouseLeave="VolumeControl_MouseLeave"
@@ -1410,9 +1499,17 @@
                     Cursor="Hand"
                     Visibility="Collapsed">
                 <Border.Effect>
-                    <DropShadowEffect Color="#000000" BlurRadius="12" ShadowDepth="2" Opacity="0.25"/>
+                    <DropShadowEffect Color="#000000" BlurRadius="14" ShadowDepth="2" Opacity="0.32"/>
                 </Border.Effect>
-                <Grid HorizontalAlignment="Left" VerticalAlignment="Center">
+                <Grid>
+                    <Border CornerRadius="18"
+                            Background="#01FFFFFF"
+                            IsHitTestVisible="False"
+                            helpers:LiquidGlassBinder.Enable="True"
+                            helpers:LiquidGlassBinder.Preset="DarkCapsule"
+                            helpers:LiquidGlassBinder.CornerRadius="-1"
+                            helpers:LiquidGlassBinder.BackdropName="TvBackdropHost"/>
+                    <Grid HorizontalAlignment="Left" VerticalAlignment="Center">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="34"/>
                         <ColumnDefinition Width="Auto"/>
@@ -1466,6 +1563,7 @@
                                    VerticalAlignment="Center"
                                    Margin="6,0,0,0"/>
                     </StackPanel>
+                    </Grid>
                 </Grid>
             </Border>
 
@@ -1529,44 +1627,56 @@
               VerticalAlignment="Stretch"
               Visibility="Collapsed">
 
-            <!-- Top Floating Header Bar (auto-hides while the mouse is idle) -->
-            <Grid x:Name="LyricsHeaderBar" VerticalAlignment="Top" Margin="48,32,48,0" Panel.ZIndex="10" Opacity="1">
+            <!-- Reference kinetic stage ground: pure near-black. The giant
+                 rolling lyric words are the only focal element on this stage. -->
+            <Rectangle x:Name="LyricsRadialBackdrop"
+                       HorizontalAlignment="Stretch"
+                       VerticalAlignment="Stretch"
+                       IsHitTestVisible="False"
+                       Panel.ZIndex="0">
+                <Rectangle.Fill>
+                    <SolidColorBrush Color="#FF000000"/>
+                </Rectangle.Fill>
+            </Rectangle>
+
+            <!-- Bottom Control Bar: track pill (left) + lyrics tools (right).
+                 Anchored to the bottom edge so controls never sit on top of
+                 the rolling lyric words in the center of the stage. -->
+            <Grid x:Name="LyricsHeaderBar" VerticalAlignment="Bottom" Margin="48,0,48,26" Panel.ZIndex="10" Opacity="1" IsHitTestVisible="True">
                 <!-- Track Info Pill: Title & Artist -->
                 <StackPanel HorizontalAlignment="Left" VerticalAlignment="Top">
                     <Border x:Name="LyricsTitlePill"
-                            BorderThickness="1"
+                            Background="Transparent"
+                            BorderThickness="0"
                             CornerRadius="16"
-                            Padding="16,8"
+                            Padding="0"
                             HorizontalAlignment="Left">
-                        <Border.Background>
-                            <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                                <GradientStop Color="#33FFFFFF" Offset="0"/>
-                                <GradientStop Color="#14FFFFFF" Offset="1"/>
-                            </LinearGradientBrush>
-                        </Border.Background>
-                        <Border.BorderBrush>
-                            <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                                <GradientStop Color="#4DFFFFFF" Offset="0"/>
-                                <GradientStop Color="#12FFFFFF" Offset="1"/>
-                            </LinearGradientBrush>
-                        </Border.BorderBrush>
                         <Border.Effect>
-                            <DropShadowEffect Color="#000000" BlurRadius="18" ShadowDepth="3" Direction="270" Opacity="0.35"/>
+                            <DropShadowEffect Color="#000000" BlurRadius="20" ShadowDepth="4" Direction="270" Opacity="0.40"/>
                         </Border.Effect>
-                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                            <TextBlock x:Name="LyricsSongTitleText"
-                                       Text="Ready to Play"
-                                       FontSize="13"
-                                       FontWeight="SemiBold"
-                                       Foreground="#E0FFFFFF"
-                                       Margin="0,0,8,0"/>
-                            <TextBlock Text="•" FontSize="11" Foreground="#60FFFFFF" Margin="0,0,8,0" VerticalAlignment="Center"/>
-                            <TextBlock x:Name="LyricsArtistText"
-                                       Text="Play music to begin"
-                                       FontSize="12"
-                                       FontWeight="Normal"
-                                       Foreground="#85FFFFFF"/>
-                        </StackPanel>
+                        <Grid>
+                            <Border CornerRadius="16"
+                                    Background="#01FFFFFF"
+                                    IsHitTestVisible="False"
+                                    helpers:LiquidGlassBinder.Enable="True"
+                                    helpers:LiquidGlassBinder.Preset="DarkCapsule"
+                                    helpers:LiquidGlassBinder.CornerRadius="16"
+                                    helpers:LiquidGlassBinder.BackdropName="TvBackdropHost"/>
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="16,8">
+                                <TextBlock x:Name="LyricsSongTitleText"
+                                           Text="Ready to Play"
+                                           FontSize="13"
+                                           FontWeight="SemiBold"
+                                           Foreground="#EBFFFFFF"
+                                           Margin="0,0,8,0"/>
+                                <TextBlock Text="•" FontSize="11" Foreground="#60FFFFFF" Margin="0,0,8,0" VerticalAlignment="Center"/>
+                                <TextBlock x:Name="LyricsArtistText"
+                                           Text="Play music to begin"
+                                           FontSize="12"
+                                           FontWeight="Normal"
+                                           Foreground="#90FFFFFF"/>
+                            </StackPanel>
+                        </Grid>
                     </Border>
                     <!-- Translation / Romanization / Source status (BitChord-style feedback line) -->
                     <TextBlock x:Name="LyricsTranslationStatusText"
@@ -1584,7 +1694,7 @@
                     <!-- Translate Lyrics -->
                     <Button x:Name="LyricsTranslateButton"
                             Style="{StaticResource LyricsChipButton}"
-                            Padding="13,7"
+                            Padding="16,10"
                             Margin="0,0,10,0"
                             Click="LyricsTranslate_Click"
                             AutomationProperties.Name="Translate Lyrics"
@@ -1598,7 +1708,7 @@
                     <!-- Romanize Lyrics -->
                     <Button x:Name="LyricsRomanizeButton"
                             Style="{StaticResource LyricsChipButton}"
-                            Padding="13,7"
+                            Padding="16,10"
                             Margin="0,0,10,0"
                             Click="LyricsRomanize_Click"
                             AutomationProperties.Name="Romanize Lyrics"
@@ -1612,7 +1722,7 @@
                     <!-- Manual Sync Offset -->
                     <Button x:Name="LyricsOffsetButton"
                             Style="{StaticResource LyricsChipButton}"
-                            Padding="13,7"
+                            Padding="16,10"
                             Margin="0,0,10,0"
                             Click="LyricsOffsetButton_Click"
                             AutomationProperties.Name="Lyric Sync Offset"
@@ -1626,7 +1736,7 @@
                     <!-- Lyric Source Picker -->
                     <Button x:Name="LyricsProviderButton"
                             Style="{StaticResource LyricsChipButton}"
-                            Padding="13,7"
+                            Padding="16,10"
                             Margin="0,0,10,0"
                             Click="LyricsProviderButton_Click"
                             AutomationProperties.Name="Lyric Source"
@@ -1640,21 +1750,21 @@
                     <!-- Style Toggle: Kinetic Typography Templates (LyricalStudio) -->
                     <Button x:Name="LyricsStyleToggleButton"
                             Style="{StaticResource LyricsChipButton}"
-                            Padding="13,7"
+                            Padding="16,10"
                             Margin="0,0,10,0"
                             Click="LyricsStyleToggle_Click"
                             AutomationProperties.Name="Switch Lyrics Template"
                             ToolTip="Switch Kinetic Typography Template: Auto Style, Sticker, Fisheye Lens, Stack, Slide, Zoom, Letters, Scatter, Graph, Flow [S]">
                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                             <TextBlock x:Name="LyricsStyleIcon" Text="✨" FontSize="11" Margin="0,0,6,0" VerticalAlignment="Center"/>
-                            <TextBlock x:Name="LyricsStyleText" Text="AUTO STYLE" FontSize="10.5" FontWeight="Bold" VerticalAlignment="Center"/>
+                            <TextBlock x:Name="LyricsStyleText" Text="FISHEYE LENS" FontSize="10.5" FontWeight="Bold" VerticalAlignment="Center"/>
                         </StackPanel>
                     </Button>
 
                     <!-- Exit Fullscreen Lyrics Button -->
                     <Button x:Name="ExitLyricsButton"
                             Style="{StaticResource LyricsExitChipButton}"
-                            Padding="16,7"
+                            Padding="20,10"
                             Click="ExitLyrics_Click"
                             AutomationProperties.Name="Close Lyrics"
                             ToolTip="Return to Player (Esc / L)">
@@ -1672,6 +1782,7 @@
                     VerticalAlignment="Stretch"
                     ClipToBounds="True"
                     Background="Transparent"
+                    Panel.ZIndex="2"
                     Visibility="Visible"/>
 
             <!-- Center Stage: Frictionless Fullscreen Smooth Lyrics Scroller (Stage Style - BitChord exact port) -->
@@ -1682,31 +1793,32 @@
                           Focusable="False"
                           HorizontalAlignment="Stretch"
                           VerticalAlignment="Stretch"
+                          Panel.ZIndex="2"
                           ScrollChanged="LyricsScrollViewer_ScrollChanged"
                           PreviewMouseWheel="LyricsScrollViewer_PreviewMouseWheel"
                           Visibility="Visible">
                 <StackPanel x:Name="LyricsLinesStack"
                             HorizontalAlignment="Stretch"
                             MaxWidth="1080"
-                            Margin="48,30,48,600">
+                            Margin="48,90,48,220">
                     <!-- Populated dynamically with Karaoke Lyric Line items -->
                 </StackPanel>
             </ScrollViewer>
 
-            <!-- Top & Bottom Soft Vignette Fades (translucent so the blurred album backdrop shows through) -->
-            <Rectangle Height="140" VerticalAlignment="Top" IsHitTestVisible="False">
+            <!-- Top & Bottom Soft Vignette Fades (subtle perimeter polish over the luminous album radial theme) -->
+            <Rectangle Height="110" VerticalAlignment="Top" IsHitTestVisible="False" Panel.ZIndex="3">
                 <Rectangle.Fill>
                     <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                        <GradientStop Color="#8A0A0608" Offset="0"/>
-                        <GradientStop Color="#000A0608" Offset="1"/>
+                        <GradientStop Color="#22080410" Offset="0"/>
+                        <GradientStop Color="#00080410" Offset="1"/>
                     </LinearGradientBrush>
                 </Rectangle.Fill>
             </Rectangle>
-            <Rectangle Height="160" VerticalAlignment="Bottom" IsHitTestVisible="False">
+            <Rectangle Height="120" VerticalAlignment="Bottom" IsHitTestVisible="False" Panel.ZIndex="3">
                 <Rectangle.Fill>
                     <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                        <GradientStop Color="#000A0608" Offset="0"/>
-                        <GradientStop Color="#8A0A0608" Offset="1"/>
+                        <GradientStop Color="#00080410" Offset="0"/>
+                        <GradientStop Color="#28080410" Offset="1"/>
                     </LinearGradientBrush>
                 </Rectangle.Fill>
             </Rectangle>
@@ -1715,20 +1827,22 @@
             <Border x:Name="LyricsStatusOverlay"
                     Background="Transparent"
                     Visibility="Collapsed"
+                    Panel.ZIndex="5"
                     VerticalAlignment="Center"
                     HorizontalAlignment="Center">
                 <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
                     <TextBlock x:Name="LyricsStatusIcon"
                                Text="🎵"
                                FontSize="48"
+                               Foreground="#D8161224"
                                HorizontalAlignment="Center"
                                Margin="0,0,0,16"
-                               Opacity="0.8"/>
+                               Opacity="0.88"/>
                     <TextBlock x:Name="LyricsStatusText"
                                Text="Looking for synced lyrics..."
                                FontSize="18"
-                               FontWeight="Medium"
-                               Foreground="#C0FFFFFF"
+                               FontWeight="SemiBold"
+                               Foreground="#D8161224"
                                HorizontalAlignment="Center"/>
                 </StackPanel>
             </Border>
@@ -1743,15 +1857,14 @@
                         VerticalAlignment="Center"
                         MouseLeftButtonDown="LyricsOverlayPanel_MouseLeftButtonDown">
                     <Grid>
-                        <!-- Specular sheen -->
-                        <Border CornerRadius="23" IsHitTestVisible="False">
-                            <Border.Background>
-                                <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                                    <GradientStop Color="#22FFFFFF" Offset="0"/>
-                                    <GradientStop Color="#00000000" Offset="0.5"/>
-                                </LinearGradientBrush>
-                            </Border.Background>
-                        </Border>
+                        <!-- Optical Liquid Glass plate -->
+                        <Border CornerRadius="24"
+                                Background="#01FFFFFF"
+                                IsHitTestVisible="False"
+                                helpers:LiquidGlassBinder.Enable="True"
+                                helpers:LiquidGlassBinder.Preset="DarkPanel"
+                                helpers:LiquidGlassBinder.CornerRadius="24"
+                                helpers:LiquidGlassBinder.BackdropName="TvBackdropHost"/>
                         <StackPanel Margin="24,18">
                         <TextBlock Text="Lyric Sync Offset"
                                    FontSize="14"
@@ -1800,15 +1913,14 @@
                         VerticalAlignment="Center"
                         MouseLeftButtonDown="LyricsOverlayPanel_MouseLeftButtonDown">
                     <Grid>
-                        <!-- Specular sheen -->
-                        <Border CornerRadius="23" IsHitTestVisible="False">
-                            <Border.Background>
-                                <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                                    <GradientStop Color="#22FFFFFF" Offset="0"/>
-                                    <GradientStop Color="#00000000" Offset="0.5"/>
-                                </LinearGradientBrush>
-                            </Border.Background>
-                        </Border>
+                        <!-- Optical Liquid Glass plate -->
+                        <Border CornerRadius="24"
+                                Background="#01FFFFFF"
+                                IsHitTestVisible="False"
+                                helpers:LiquidGlassBinder.Enable="True"
+                                helpers:LiquidGlassBinder.Preset="DarkPanel"
+                                helpers:LiquidGlassBinder.CornerRadius="24"
+                                helpers:LiquidGlassBinder.BackdropName="TvBackdropHost"/>
                         <StackPanel Margin="22,18">
                         <TextBlock Text="Lyric Source"
                                    FontSize="14"
@@ -1844,7 +1956,7 @@
                     Style="{StaticResource LyricsChipButton}"
                     HorizontalAlignment="Center"
                     VerticalAlignment="Bottom"
-                    Margin="0,0,0,32"
+                    Margin="0,0,0,104"
                     Padding="18,8"
                     Visibility="Collapsed"
                     Click="SyncLyricsPillButton_Click"
@@ -1871,40 +1983,42 @@
               MouseLeftButtonDown="FullscreenMotionStage_MouseLeftButtonDown"
               PreviewMouseLeftButtonDown="FullscreenMotionStage_PreviewMouseLeftButtonDown">
 
-            <!-- TV Ambient Defocused Album Artwork in Dead Space -->
-            <Image x:Name="MotionBlurredBackdrop"
-                   Stretch="UniformToFill"
-                   IsHitTestVisible="False"
-                   Opacity="0.80"
-                   RenderOptions.BitmapScalingMode="Linear"/>
+            <Grid x:Name="MotionBackdropHost" IsHitTestVisible="False">
+                <!-- TV Ambient Defocused Album Artwork in Dead Space -->
+                <Image x:Name="MotionBlurredBackdrop"
+                       Stretch="UniformToFill"
+                       IsHitTestVisible="False"
+                       Opacity="0.80"
+                       RenderOptions.BitmapScalingMode="Linear"/>
 
-            <!-- Fullscreen Ambient Motion Video Backdrop (Playing same video, blurred & enlarged) -->
-            <MediaElement x:Name="MotionVideoBackdrop"
-                          Stretch="UniformToFill"
-                          IsHitTestVisible="False"
-                          LoadedBehavior="Manual"
-                          UnloadedBehavior="Manual"
-                          Volume="0"
-                          IsMuted="True"
-                          ScrubbingEnabled="True"
-                          Opacity="0.0"
-                          Visibility="Collapsed"
-                          MediaEnded="MotionVideoBackdrop_MediaEnded">
-                <MediaElement.Effect>
-                    <BlurEffect Radius="24" KernelType="Box" RenderingBias="Performance"/>
-                </MediaElement.Effect>
-            </MediaElement>
+                <!-- Fullscreen Ambient Motion Video Backdrop (Playing same video, blurred & enlarged) -->
+                <MediaElement x:Name="MotionVideoBackdrop"
+                              Stretch="UniformToFill"
+                              IsHitTestVisible="False"
+                              LoadedBehavior="Manual"
+                              UnloadedBehavior="Manual"
+                              Volume="0"
+                              IsMuted="True"
+                              ScrubbingEnabled="True"
+                              Opacity="0.0"
+                              Visibility="Collapsed"
+                              MediaEnded="MotionVideoBackdrop_MediaEnded">
+                    <MediaElement.Effect>
+                        <BlurEffect Radius="24" KernelType="Box" RenderingBias="Performance"/>
+                    </MediaElement.Effect>
+                </MediaElement>
 
-            <!-- Atmospheric Vignette Overlay over Dead Space -->
-            <Rectangle IsHitTestVisible="False">
-                <Rectangle.Fill>
-                    <RadialGradientBrush Center="0.5,0.5" GradientOrigin="0.5,0.5" RadiusX="0.85" RadiusY="0.85">
-                        <GradientStop Color="#25000000" Offset="0"/>
-                        <GradientStop Color="#70050207" Offset="0.55"/>
-                        <GradientStop Color="#DC070308" Offset="1.0"/>
-                    </RadialGradientBrush>
-                </Rectangle.Fill>
-            </Rectangle>
+                <!-- Atmospheric Vignette Overlay over Dead Space -->
+                <Rectangle IsHitTestVisible="False">
+                    <Rectangle.Fill>
+                        <RadialGradientBrush Center="0.5,0.5" GradientOrigin="0.5,0.5" RadiusX="0.85" RadiusY="0.85">
+                            <GradientStop Color="#25000000" Offset="0"/>
+                            <GradientStop Color="#70050207" Offset="0.55"/>
+                            <GradientStop Color="#DC070308" Offset="1.0"/>
+                        </RadialGradientBrush>
+                    </Rectangle.Fill>
+                </Rectangle>
+            </Grid>
 
             <!-- Main Centered Motion Artwork Frame -->
             <Border x:Name="MotionCenterFrame"
@@ -1946,28 +2060,40 @@
 
             <!-- Top Floating Header Bar (Subtle & Minimalist, reveals on hover) -->
             <Grid x:Name="MotionHeaderBar" VerticalAlignment="Top" Margin="48,32,48,0" Panel.ZIndex="10">
-                <!-- Track Info Pill: Title & Artist -->
+                <!-- Track Info Pill: Title & Artist (Liquid Glass) -->
                 <Border HorizontalAlignment="Left"
-                        Background="#35000000"
-                        BorderBrush="#25FFFFFF"
-                        BorderThickness="1"
+                        Background="Transparent"
+                        BorderThickness="0"
                         CornerRadius="16"
-                        Padding="16,8">
-                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                        <TextBlock Text="▶" FontSize="10" Foreground="#E0FFFFFF" Margin="0,0,8,0" VerticalAlignment="Center"/>
-                        <TextBlock x:Name="MotionSongTitleText"
-                                   Text="Ready to Play"
-                                   FontSize="13"
-                                   FontWeight="SemiBold"
-                                   Foreground="#E0FFFFFF"
-                                   Margin="0,0,8,0"/>
-                        <TextBlock Text="•" FontSize="11" Foreground="#60FFFFFF" Margin="0,0,8,0" VerticalAlignment="Center"/>
-                        <TextBlock x:Name="MotionArtistText"
-                                   Text="Play music to begin"
-                                   FontSize="12"
-                                   FontWeight="Normal"
-                                   Foreground="#85FFFFFF"/>
-                    </StackPanel>
+                        Padding="0">
+                    <Border.Effect>
+                        <DropShadowEffect Color="#000000" BlurRadius="18" ShadowDepth="3" Opacity="0.38"/>
+                    </Border.Effect>
+                    <Grid>
+                        <Border CornerRadius="16"
+                                Background="#01FFFFFF"
+                                IsHitTestVisible="False"
+                                helpers:LiquidGlassBinder.Enable="True"
+                                helpers:LiquidGlassBinder.Preset="DarkCapsule"
+                                helpers:LiquidGlassBinder.CornerRadius="16"
+                                helpers:LiquidGlassBinder.BackdropName="MotionBackdropHost"
+                                helpers:LiquidGlassBinder.TintColor="#32140E1C"/>
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="16,8">
+                            <TextBlock Text="▶" FontSize="10" Foreground="#EBFFFFFF" Margin="0,0,8,0" VerticalAlignment="Center"/>
+                            <TextBlock x:Name="MotionSongTitleText"
+                                       Text="Ready to Play"
+                                       FontSize="13"
+                                       FontWeight="SemiBold"
+                                       Foreground="#EBFFFFFF"
+                                       Margin="0,0,8,0"/>
+                            <TextBlock Text="•" FontSize="11" Foreground="#60FFFFFF" Margin="0,0,8,0" VerticalAlignment="Center"/>
+                            <TextBlock x:Name="MotionArtistText"
+                                       Text="Play music to begin"
+                                       FontSize="12"
+                                       FontWeight="Normal"
+                                       Foreground="#90FFFFFF"/>
+                        </StackPanel>
+                    </Grid>
                 </Border>
 
                 <!-- Exit Fullscreen Animated Cover Button -->
@@ -1985,23 +2111,33 @@
                 </Button>
             </Grid>
 
-            <!-- Bottom Subtle Hint Pill -->
+            <!-- Bottom Subtle Hint Pill (Liquid Glass) -->
             <Border x:Name="MotionHintPill"
                     HorizontalAlignment="Center"
                     VerticalAlignment="Bottom"
                     Margin="0,0,0,116"
-                    Background="#30000000"
-                    BorderBrush="#1AFFFFFF"
-                    BorderThickness="1"
+                    Background="Transparent"
+                    BorderThickness="0"
                     CornerRadius="14"
-                    Padding="14,6"
+                    Padding="0"
                     IsHitTestVisible="False">
-                <TextBlock Text="Double-click anywhere or press Esc to return"
-                           FontSize="11"
-                           Foreground="#80FFFFFF"/>
+                <Grid>
+                    <Border CornerRadius="14"
+                            Background="#01FFFFFF"
+                            IsHitTestVisible="False"
+                            helpers:LiquidGlassBinder.Enable="True"
+                            helpers:LiquidGlassBinder.Preset="DarkChip"
+                            helpers:LiquidGlassBinder.CornerRadius="14"
+                            helpers:LiquidGlassBinder.BackdropName="MotionBackdropHost"
+                            helpers:LiquidGlassBinder.TintColor="#34120C1A"/>
+                    <TextBlock Text="Double-click anywhere or press Esc to return"
+                               FontSize="11"
+                               Foreground="#98FFFFFF"
+                               Margin="14,6"/>
+                </Grid>
             </Border>
 
-            <!-- Bottom Floating Player Control Bar (1:1 Match with Reference Design) -->
+            <!-- Bottom Floating Player Control Bar (Apple Liquid Glass Capsule) -->
             <Border x:Name="MotionPlayerBar"
                     HorizontalAlignment="Center"
                     VerticalAlignment="Bottom"
@@ -2009,24 +2145,26 @@
                     Height="66"
                     MinWidth="720"
                     MaxWidth="840"
-                    Background="#EA120C17"
-                    BorderThickness="1"
+                    Background="Transparent"
+                    BorderThickness="0"
                     CornerRadius="33"
-                    Padding="22,0,16,0"
+                    Padding="0"
                     Panel.ZIndex="20"
                     MouseLeftButtonDown="MotionPlayerBar_MouseLeftButtonDown"
                     PreviewMouseLeftButtonDown="MotionPlayerBar_PreviewMouseLeftButtonDown">
-                <Border.BorderBrush>
-                    <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                        <GradientStop Color="#45FFFFFF" Offset="0"/>
-                        <GradientStop Color="#18FFFFFF" Offset="0.55"/>
-                        <GradientStop Color="#0DFFFFFF" Offset="1"/>
-                    </LinearGradientBrush>
-                </Border.BorderBrush>
                 <Border.Effect>
-                    <DropShadowEffect Color="#000000" BlurRadius="32" ShadowDepth="6" Direction="270" Opacity="0.60"/>
+                    <DropShadowEffect Color="#000000" BlurRadius="34" ShadowDepth="8" Direction="270" Opacity="0.62"/>
                 </Border.Effect>
-                <Grid VerticalAlignment="Center">
+                <Grid>
+                    <Border CornerRadius="33"
+                            Background="#01FFFFFF"
+                            IsHitTestVisible="False"
+                            helpers:LiquidGlassBinder.Enable="True"
+                            helpers:LiquidGlassBinder.Preset="DarkCapsule"
+                            helpers:LiquidGlassBinder.CornerRadius="33"
+                            helpers:LiquidGlassBinder.BackdropName="MotionBackdropHost"
+                            helpers:LiquidGlassBinder.TintColor="#68120C18"/>
+                    <Grid VerticalAlignment="Center" Margin="22,0,16,0">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*"/>
                         <ColumnDefinition Width="Auto"/>
@@ -2165,27 +2303,37 @@
                                        FontSize="13"/>
                         </Button>
                     </StackPanel>
+                    </Grid>
                 </Grid>
             </Border>
         </Grid>
 
         <!-- ========================================================= -->
-        <!-- LIVE GLOW CONTROLS INSPECTOR (Liquid Glass Card)          -->
+        <!-- LIVE GLOW CONTROLS INSPECTOR (Apple Liquid Glass Card)    -->
         <!-- ========================================================= -->
         <Border x:Name="QuickGlowControlsCard"
                 HorizontalAlignment="Right" VerticalAlignment="Center"
                 Margin="0,0,48,0"
                 Width="356"
-                Background="#EA110C14"
+                Background="Transparent"
                 BorderBrush="#35FFFFFF"
                 BorderThickness="1"
                 CornerRadius="22"
-                Padding="20,18"
+                Padding="0"
                 Visibility="Collapsed">
             <Border.Effect>
                 <DropShadowEffect Color="#000000" BlurRadius="35" ShadowDepth="10" Opacity="0.65"/>
             </Border.Effect>
-            <StackPanel>
+            <Grid>
+                <Border CornerRadius="21"
+                        Background="#01FFFFFF"
+                        IsHitTestVisible="False"
+                        helpers:LiquidGlassBinder.Enable="True"
+                        helpers:LiquidGlassBinder.Preset="DarkPanel"
+                        helpers:LiquidGlassBinder.CornerRadius="21"
+                        helpers:LiquidGlassBinder.BackdropName="TvBackdropHost"
+                        helpers:LiquidGlassBinder.TintColor="#A4110C16"/>
+                <StackPanel Margin="20,18">
                 <DockPanel Margin="0,0,0,16">
                     <TextBlock Text="Live Glow Controls" FontWeight="Bold" FontSize="15" Foreground="#FFFFFF" VerticalAlignment="Center"/>
                     <Button Content="✕" DockPanel.Dock="Right" HorizontalAlignment="Right"
@@ -2195,42 +2343,59 @@
                             ToolTip="Close Live Glow Controls"/>
                 </DockPanel>
 
-                <!-- Custom Glow Color Override & Dropper Box (Redesigned matching screenshot) -->
+                <!-- Custom Glow Color Override & Dropper Box (Apple Liquid Glass Sub-Card) -->
                 <Border Margin="0,0,0,16"
-                        Background="#14FFFFFF"
-                        BorderBrush="#25FFFFFF"
-                        BorderThickness="1"
+                        Background="Transparent"
+                        BorderThickness="0"
                         CornerRadius="18"
-                        Padding="16,14">
-                    <StackPanel>
+                        Padding="0">
+                    <Grid>
+                        <Border CornerRadius="18"
+                                Background="#01FFFFFF"
+                                IsHitTestVisible="False"
+                                helpers:LiquidGlassBinder.Enable="True"
+                                helpers:LiquidGlassBinder.Preset="DarkSubCard"
+                                helpers:LiquidGlassBinder.CornerRadius="18"
+                                helpers:LiquidGlassBinder.BackdropName="TvBackdropHost"
+                                helpers:LiquidGlassBinder.TintColor="#24FFFFFF"/>
+                        <StackPanel Margin="16,14">
                         <!-- Header with Dropdown Pill -->
                         <DockPanel Margin="0,0,0,14">
                             <TextBlock Text="Glow Color" FontSize="16" FontWeight="SemiBold" Foreground="#FFFFFF" VerticalAlignment="Center"/>
                             <Border x:Name="ColorModeBadge"
                                      DockPanel.Dock="Right"
-                                     Background="#25FFFFFF"
-                                     BorderBrush="#22FFFFFF"
-                                     BorderThickness="1"
+                                     Background="Transparent"
+                                     BorderThickness="0"
                                      CornerRadius="14"
-                                     Padding="12,5"
+                                     Padding="0"
                                      VerticalAlignment="Center"
                                      Cursor="Hand"
                                      MouseLeftButtonDown="ColorAuto_Click"
                                      ToolTip="Click to toggle or reset back to Auto (Album Art)">
-                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                    <TextBlock x:Name="ColorModeBadgeText"
-                                               Text="Auto (Album Art)"
-                                               FontSize="11.5"
-                                               FontWeight="Medium"
-                                               Foreground="#D5FFFFFF"
-                                               VerticalAlignment="Center"/>
-                                    <TextBlock Text="&#xE70D;"
-                                               FontFamily="Segoe MDL2 Assets, Segoe UI Symbol"
-                                               FontSize="9"
-                                               Foreground="#A0FFFFFF"
-                                               Margin="8,1,0,0"
-                                               VerticalAlignment="Center"/>
-                                </StackPanel>
+                                <Grid>
+                                    <Border CornerRadius="14"
+                                            Background="#01FFFFFF"
+                                            IsHitTestVisible="False"
+                                            helpers:LiquidGlassBinder.Enable="True"
+                                            helpers:LiquidGlassBinder.Preset="DarkChip"
+                                            helpers:LiquidGlassBinder.CornerRadius="14"
+                                            helpers:LiquidGlassBinder.BackdropName="TvBackdropHost"
+                                            helpers:LiquidGlassBinder.TintColor="#32FFFFFF"/>
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="12,5">
+                                        <TextBlock x:Name="ColorModeBadgeText"
+                                                   Text="Auto (Album Art)"
+                                                   FontSize="11.5"
+                                                   FontWeight="Medium"
+                                                   Foreground="#E2FFFFFF"
+                                                   VerticalAlignment="Center"/>
+                                        <TextBlock Text="&#xE70D;"
+                                                   FontFamily="Segoe MDL2 Assets, Segoe UI Symbol"
+                                                   FontSize="9"
+                                                   Foreground="#B0FFFFFF"
+                                                   Margin="8,1,0,0"
+                                                   VerticalAlignment="Center"/>
+                                    </StackPanel>
+                                </Grid>
                             </Border>
                         </DockPanel>
 
@@ -2317,7 +2482,8 @@
                                    Margin="0,12,0,0"
                                    TextAlignment="Center"
                                    HorizontalAlignment="Center"/>
-                    </StackPanel>
+                        </StackPanel>
+                    </Grid>
                 </Border>
 
                 <!-- Glow Brightness -->
@@ -2373,7 +2539,8 @@
                 <Slider x:Name="QuickVolumeSlider" Style="{StaticResource AppleSlider}" Minimum="0" Maximum="100" Value="70" Margin="0,0,0,6"
                         AutomationProperties.Name="Master Volume"
                         ValueChanged="QuickVolumeSlider_ValueChanged"/>
-            </StackPanel>
+                </StackPanel>
+            </Grid>
         </Border>
 
         <!-- ========================================================= -->
@@ -2388,18 +2555,26 @@
                 MouseMove="DropperOverlay_MouseMove"
                 MouseRightButtonDown="DropperOverlay_MouseRightButtonDown">
 
-            <!-- Floating Magnifier Loupe / Color Preview Badge -->
+            <!-- Floating Magnifier Loupe / Color Preview Badge (Apple Liquid Glass) -->
             <Border x:Name="DropperLoupe"
                     Width="168" Height="54"
                     CornerRadius="16"
-                    Background="#E615101A"
-                    BorderBrush="#60FFFFFF"
-                    BorderThickness="1.5"
+                    Background="Transparent"
+                    BorderThickness="0"
                     IsHitTestVisible="False">
                 <Border.Effect>
-                    <DropShadowEffect Color="#000000" BlurRadius="24" ShadowDepth="4" Opacity="0.75"/>
+                    <DropShadowEffect Color="#000000" BlurRadius="26" ShadowDepth="5" Opacity="0.72"/>
                 </Border.Effect>
-                <Grid Margin="12,0">
+                <Grid>
+                    <Border CornerRadius="16"
+                            Background="#01FFFFFF"
+                            IsHitTestVisible="False"
+                            helpers:LiquidGlassBinder.Enable="True"
+                            helpers:LiquidGlassBinder.Preset="DarkPanel"
+                            helpers:LiquidGlassBinder.CornerRadius="16"
+                            helpers:LiquidGlassBinder.BackdropName="TvBackdropHost"
+                            helpers:LiquidGlassBinder.TintColor="#B015101A"/>
+                    <Grid Margin="12,0">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="34"/>
                         <ColumnDefinition Width="*"/>
@@ -2430,6 +2605,7 @@
                                    FontSize="9.5"
                                    Foreground="#A0FFFFFF"/>
                     </StackPanel>
+                    </Grid>
                 </Grid>
             </Border>
         </Canvas>

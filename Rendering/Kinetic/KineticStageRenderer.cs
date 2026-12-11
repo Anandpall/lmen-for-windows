@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -12,8 +13,9 @@ using LmenV2.Services;
 namespace LmenV2.Rendering.Kinetic
 {
     /// <summary>
-    /// Cotodama / LyricalStudio kinetic typography stage engine for WPF.
-    /// Implements Stack, Slide, Zoom, Letters, Scatter, Graph, Flow, and Auto Style.
+    /// Kinetic typography stage engine for WPF styled after the rolling
+    /// 3-slot fisheye drum (pink sticker badge -> giant coral red-orange type -> top fade).
+    /// Dynamically adopts the color palette from the playing album cover.
     /// </summary>
     public sealed class KineticStageRenderer
     {
@@ -28,13 +30,35 @@ namespace LmenV2.Rendering.Kinetic
         private string _genre = "";
         private uint _songSeed = 1337;
 
-        private KineticTemplate _activeTemplateChoice = KineticTemplate.Auto;
+        private KineticTemplate _activeTemplateChoice = KineticTemplate.Fisheye;
         private KineticPalette _palette = KineticPalette.CreateFallback(1337);
 
         private int _currentLineIndex = -2;
         private int _revealedWords = 0;
         private double _lineElapsed = 0.0;
         private double _ambientTime = 0.0;
+
+        // Rolling drum state
+        private KineticSpring _drumScrollSpring = KineticSpring.Create(0.0, 260.0, 28.0);
+        private KineticSpring _drumDepthSpring = KineticSpring.Create(0.0, 210.0, 25.0);
+        private readonly List<LyricWord> _activeLineWords = new List<LyricWord>();
+        private double _drumBaseFontSize = 72.0;
+        private FisheyeEffect? _fisheyeEffect;
+
+        // Expressive album-themed phrase stage state (Auto/Sticker/Pop styles)
+        private KineticSpring _whipXSpring = KineticSpring.Create(0.0, 290.0, 22.0);
+        private KineticSpring _whipScaleSpring = KineticSpring.Create(1.0, 280.0, 22.0);
+        private KineticSpring _whipRotSpring = KineticSpring.Create(0.0, 270.0, 22.0);
+        private DirectionalBlurEffect? _directionalBlurEffect;
+        private readonly List<PhraseScene> _phraseScenes = new List<PhraseScene>();
+        private readonly List<PhraseWordAnim> _phraseWordAnims = new List<PhraseWordAnim>();
+        private int _phraseStyleIndex = 0;
+        private bool _currentSceneWordSynced = false;
+
+        // Expressive 3-role album harmonic palette (high-contrast over soft pastel radial glow)
+        private Color _phraseInkColor = Color.FromRgb(28, 27, 36);
+        private Color _phrasePrimaryAccent = Color.FromRgb(198, 32, 64);
+        private Color _phraseSecondaryAccent = Color.FromRgb(32, 152, 130);
 
         private readonly TransformGroup _cameraTransformGroup;
         private readonly RotateTransform _cameraRotateTransform;
@@ -51,51 +75,27 @@ namespace LmenV2.Rendering.Kinetic
         private double _lastTitleH = -1;
         private bool _titleNeedsMeasure = true;
 
-        // Static frozen high-performance drop shadow for kinetic words
-        private static readonly DropShadowEffect DefaultWordShadow = new DropShadowEffect
-        {
-            Color = Colors.Black,
-            BlurRadius = 8.0,
-            ShadowDepth = 2.0,
-            Opacity = 0.55,
-            RenderingBias = RenderingBias.Performance
-        };
+        // Fallback palette constants matching the original coral-red & hot-pink aesthetic
+        private static readonly Color VideoCoralRed = Color.FromRgb(255, 68, 54);     // #FF4436
+        private static readonly Color VideoDeepRed = Color.FromRgb(145, 38, 36);     // #912624
+        private static readonly Color VideoCream = Color.FromRgb(255, 234, 218);     // #FFEADA
+        private static readonly Color VideoHotPink = Color.FromRgb(255, 56, 124);    // #FF387C
+        private static readonly Color VideoFadeMaroon = Color.FromRgb(92, 26, 44);   // #5C1A2C
+        private static readonly Color VideoPeekPink = Color.FromRgb(198, 48, 102);   // #C63066
+        private static readonly Color VideoIconPink = Color.FromRgb(255, 78, 142);   // #FF4E8E
 
-        static KineticStageRenderer()
-        {
-            DefaultWordShadow.Freeze();
-        }
+        // Dynamic album-reactive palette fields (updated per song art)
+        private Color _drumBadgeColor = VideoHotPink;
+        private Color _drumBadgePeek = VideoPeekPink;
+        private Color _drumBadgeFade = VideoFadeMaroon;
+        private Color _drumBadgeIcon = VideoIconPink;
+        private Color _drumCenterColor = VideoCoralRed;
+        private Color _drumTopColor = VideoDeepRed;
+        private Color _drumCreamColor = VideoCream;
+        private Color _drumOppositeColor = Color.FromRgb(54, 255, 220);
 
         // Active line nodes cache
         private readonly List<KineticWordElement> _activeWordElements = new List<KineticWordElement>();
-        private readonly List<Path> _activeGraphPaths = new List<Path>();
-
-        // Word ripples
-        private struct Ripple
-        {
-            public double X;
-            public double Y;
-            public double Age;
-            public double MaxAge;
-            public double MaxRadius;
-            public Color Color;
-        }
-        private readonly List<Ripple> _ripples = new List<Ripple>();
-        private readonly List<Ellipse> _ripplePool = new List<Ellipse>();
-        private readonly List<(ScaleTransform Scale, TranslateTransform Translate)> _rippleTransforms = new List<(ScaleTransform, TranslateTransform)>();
-
-        private KineticScene? _currentScene;
-        private FrameworkElement? _layoutRoot;
-
-        // Fisheye convex lens + vertical traversal
-        private TranslateTransform? _fisheyeRiseTransform;
-        private ScaleTransform? _fisheyeLensScale;
-        private ScaleTransform? _stickerFitScale;
-        private double _stickerLensXCap = 1.38;
-        private bool _fisheyeRiseActive;
-        private TimeSpan _fisheyeLineStart;
-        private TimeSpan _fisheyeLineEnd;
-        private double _fisheyeRiseOffsetY;
 
         public KineticTemplate CurrentTemplateChoice => _activeTemplateChoice;
 
@@ -105,7 +105,7 @@ namespace LmenV2.Rendering.Kinetic
             _hostCanvas.ClipToBounds = true;
             _hostCanvas.Background = Brushes.Transparent;
 
-            // Ripple layer in background
+            // Ripple layer in background (kept for structural compatibility)
             _rippleCanvas = new Canvas
             {
                 HorizontalAlignment = HorizontalAlignment.Stretch,
@@ -119,6 +119,7 @@ namespace LmenV2.Rendering.Kinetic
             {
                 HorizontalAlignment = HorizontalAlignment.Stretch,
                 VerticalAlignment = VerticalAlignment.Stretch,
+                Background = Brushes.Transparent,
                 IsHitTestVisible = false
             };
             _cameraRotateTransform = new RotateTransform(0);
@@ -129,6 +130,22 @@ namespace LmenV2.Rendering.Kinetic
             _cameraTransformGroup.Children.Add(_cameraRotateTransform);
             _cameraTransformGroup.Children.Add(_cameraTranslateTransform);
             _cameraCanvas.RenderTransform = _cameraTransformGroup;
+            _cameraCanvas.RenderTransformOrigin = new Point(0.5, 0.5);
+            try
+            {
+                _fisheyeEffect = new FisheyeEffect
+                {
+                    Center = new Point(0.5, 0.5),
+                    Strength = 0.46,
+                    Aspect = 1.6
+                };
+            }
+            catch (Exception ex)
+            {
+                App.Log($"[KineticStageRenderer] FisheyeEffect unavailable, continuing without lens warp: {ex.Message}");
+                _fisheyeEffect = null;
+            }
+            ApplyActiveCanvasEffect();
             _hostCanvas.Children.Add(_cameraCanvas);
 
             // Title card layer
@@ -153,19 +170,19 @@ namespace LmenV2.Rendering.Kinetic
             _titleCardTitle = new TextBlock
             {
                 Text = "READY TO PLAY",
-                FontFamily = new FontFamily("Segoe UI, Inter, Arial Black"),
+                FontFamily = new FontFamily("Segoe UI, Inter, Arial"),
                 FontWeight = FontWeights.Black,
                 FontSize = 54,
-                Foreground = Brushes.White,
+                Foreground = new SolidColorBrush(_phraseInkColor),
                 TextAlignment = TextAlignment.Center,
                 Margin = new Thickness(0, 0, 0, 14)
             };
             var titleShadow = new DropShadowEffect
             {
-                Color = Colors.Black,
-                BlurRadius = 24,
-                ShadowDepth = 4,
-                Opacity = 0.6,
+                Color = Colors.White,
+                BlurRadius = 18,
+                ShadowDepth = 0,
+                Opacity = 0.45,
                 RenderingBias = RenderingBias.Performance
             };
             titleShadow.Freeze();
@@ -181,13 +198,13 @@ namespace LmenV2.Rendering.Kinetic
             {
                 Width = 10,
                 Height = 10,
-                Fill = new SolidColorBrush(Color.FromRgb(255, 55, 95)),
+                Fill = new SolidColorBrush(_drumBadgeColor),
                 Margin = new Thickness(0, 0, 10, 0),
                 VerticalAlignment = VerticalAlignment.Center
             };
             _titleCardDot.Effect = new DropShadowEffect
             {
-                Color = Color.FromRgb(255, 55, 95),
+                Color = _drumBadgeColor,
                 BlurRadius = 14,
                 ShadowDepth = 0,
                 Opacity = 0.8,
@@ -200,7 +217,7 @@ namespace LmenV2.Rendering.Kinetic
                 FontFamily = new FontFamily("Segoe UI, Inter"),
                 FontWeight = FontWeights.SemiBold,
                 FontSize = 22,
-                Foreground = new SolidColorBrush(Color.FromArgb(200, 255, 255, 255)),
+                Foreground = new SolidColorBrush(_phraseSecondaryAccent),
                 VerticalAlignment = VerticalAlignment.Center
             };
 
@@ -210,37 +227,27 @@ namespace LmenV2.Rendering.Kinetic
             _titleCardPanel.Children.Add(_titleCardTitle);
             _titleCardPanel.Children.Add(artistRow);
             _titleCardCanvas.Children.Add(_titleCardPanel);
+        }
 
-            // Pre-allocate ripples pool with transform groups to eliminate layout invalidation
-            for (int i = 0; i < 12; i++)
-            {
-                var st = new ScaleTransform(1, 1);
-                var tt = new TranslateTransform(0, 0);
-                var tg = new TransformGroup();
-                tg.Children.Add(st);
-                tg.Children.Add(tt);
+        private bool IsFisheyeDrumMode => _activeTemplateChoice == KineticTemplate.Fisheye;
 
-                var el = new Ellipse
-                {
-                    Width = 100,
-                    Height = 100,
-                    StrokeThickness = 1.5,
-                    Stroke = new SolidColorBrush(Colors.White),
-                    IsHitTestVisible = false,
-                    Visibility = Visibility.Collapsed,
-                    RenderTransform = tg,
-                    RenderTransformOrigin = new Point(0.5, 0.5)
-                };
-                _rippleTransforms.Add((st, tt));
-                _ripplePool.Add(el);
-                _rippleCanvas.Children.Add(el);
-            }
+        private void ApplyActiveCanvasEffect()
+        {
+            // PERF: the Fisheye ShaderEffect forces WPF to re-render the whole
+            // camera canvas to an offscreen surface and run the pixel shader
+            // over every pixel, every frame — at fullscreen that alone can
+            // peg the GPU and starve the scroll animations. The refraction
+            // reads as a subtle blur/swell that the drum's own scale/opacity
+            // animation already sells, so the lens is dropped entirely.
+            // (Effect property left null; _fisheyeEffect is kept unapplied.)
+            _cameraCanvas.Effect = null;
         }
 
         public void SetTemplateChoice(KineticTemplate template)
         {
             _activeTemplateChoice = template;
-            _currentLineIndex = -2; // Force rebuild
+            ApplyActiveCanvasEffect();
+            _currentLineIndex = -2;
         }
 
         public void CycleTemplate()
@@ -277,28 +284,151 @@ namespace LmenV2.Rendering.Kinetic
             _songSeed = KineticLayout.HashString(_songTitle + " " + _artistName);
             _palette = KineticPalette.FromDominantAndAccent(dominant, accent, (int)_songSeed);
 
+            // Dynamically adapt palettes to the album cover colors
+            UpdateDrumPalette(dominant, accent);
+            SyncTitleCardColors();
+
             _titleCardTitle.Text = _songTitle.ToUpperInvariant();
             _titleCardArtist.Text = _artistName;
             _titleNeedsMeasure = true;
-            _titleCardDot.Fill = new SolidColorBrush(_palette.Accents[0]);
-            if (_titleCardDot.Effect is DropShadowEffect dse)
-            {
-                dse.Color = _palette.Accents[0];
-            }
 
             _currentLineIndex = -2;
             _revealedWords = 0;
             _activeWordElements.Clear();
+            _phraseWordAnims.Clear();
+            _activeLineWords.Clear();
+            _phraseScenes.Clear();
             _cameraCanvas.Children.Clear();
-            _activeGraphPaths.Clear();
-            _layoutRoot = null;
-            DetachFisheyeLens();
+
+            if (lyrics != null && lyrics.IsSynced && lyrics.Lines != null && lyrics.Lines.Count > 0)
+            {
+                BuildPhraseScenes(lyrics);
+            }
+        }
+
+        public void SetPalette(Color dominant, Color accent)
+        {
+            _palette = KineticPalette.FromDominantAndAccent(dominant, accent, (int)_songSeed);
+            UpdateDrumPalette(dominant, accent);
+            SyncTitleCardColors();
+
+            // Live-recolor currently displayed phrase elements seamlessly on artwork update
+            for (int i = 0; i < _phraseWordAnims.Count; i++)
+            {
+                var pw = _phraseWordAnims[i];
+                Color target = pw.Role switch
+                {
+                    PhraseRole.Hero => _phrasePrimaryAccent,
+                    PhraseRole.Callout => _phraseSecondaryAccent,
+                    _ => _phraseInkColor
+                };
+                if (pw.TextBrush != null && !pw.TextBrush.IsFrozen)
+                {
+                    pw.TextBrush.Color = pw.IsBadge ? Colors.White : target;
+                }
+                if (pw.BadgeBrush != null && !pw.BadgeBrush.IsFrozen)
+                {
+                    pw.BadgeBrush.Color = target;
+                }
+            }
+        }
+
+        private void SyncTitleCardColors()
+        {
+            Color titleColor = IsFisheyeDrumMode ? Colors.White : _phraseInkColor;
+            Color artistColor = IsFisheyeDrumMode ? Color.FromArgb(215, 255, 255, 255) : _phraseSecondaryAccent;
+
+            if (_titleCardTitle.Foreground is SolidColorBrush tb && !tb.IsFrozen) tb.Color = titleColor;
+            else _titleCardTitle.Foreground = new SolidColorBrush(titleColor);
+
+            if (_titleCardArtist.Foreground is SolidColorBrush ab && !ab.IsFrozen) ab.Color = artistColor;
+            else _titleCardArtist.Foreground = new SolidColorBrush(artistColor);
+
+            if (_titleCardDot.Fill is SolidColorBrush dotBrush && !dotBrush.IsFrozen)
+                dotBrush.Color = IsFisheyeDrumMode ? _drumBadgeColor : _phrasePrimaryAccent;
+            else
+                _titleCardDot.Fill = new SolidColorBrush(IsFisheyeDrumMode ? _drumBadgeColor : _phrasePrimaryAccent);
+
+            if (_titleCardDot.Effect is DropShadowEffect dse)
+            {
+                dse.Color = IsFisheyeDrumMode ? _drumBadgeColor : _phrasePrimaryAccent;
+            }
+        }
+
+        private void UpdateDrumPalette(Color dominant, Color accent)
+        {
+            // Album-reactive, color-theory palette on the black stage:
+            //   Badge  = cover dominant, vivid at a legible mid-lightness
+            //   Center = its true complement (hue + 180°) — maximum contrast,
+            //            so the giant word always sings against the badge hue
+            //   Top    = complement deepened toward maroon for the fade-out slot
+            //   Cream  = warm near-white transition tint of the complement
+            // Near-grey covers (saturation ~0) have no hue to complement, so
+            // they fall back to the reference coral / hot-pink pairing rather
+            // than muddying out. Dark or washed covers are lifted into the
+            // same vivid band so white badge text stays readable.
+            KineticPalette.RgbToHsl(dominant, out double dh, out double ds0, out double dl0);
+
+            double ds = ds0 < 0.14 ? 0.92 : Math.Clamp(ds0 * 1.05, 0.62, 0.95);
+            double hue = ds0 < 0.14 ? 0.955 : dh; // 0.955 ≈ reference hot coral-pink
+            if (ds0 < 0.14) { ds = 0.88; }
+
+            double badgeL = Math.Clamp(Math.Max(dl0, 0.60), 0.52, 0.66);
+            _drumBadgeColor = KineticPalette.HslToRgb(hue, ds, badgeL);
+            _drumBadgePeek = KineticPalette.HslToRgb(hue, ds, badgeL * 0.72);
+            _drumBadgeFade = KineticPalette.HslToRgb(hue, Math.Clamp(ds * 0.9, 0.5, 0.95), 0.20);
+            _drumBadgeIcon = KineticPalette.HslToRgb(hue, ds, Math.Clamp(badgeL + 0.10, 0.62, 0.78));
+
+            double compHue = (hue + 0.5) % 1.0;
+            _drumCenterColor = KineticPalette.HslToRgb(compHue, ds, 0.60);
+            _drumTopColor = KineticPalette.HslToRgb(compHue, Math.Clamp(ds * 0.85, 0.45, 0.9), 0.34);
+            _drumCreamColor = KineticPalette.HslToRgb(compHue, 0.30, 0.93);
+            _drumOppositeColor = _drumBadgeColor;
+
+            Color primary = _drumBadgeColor;
+            Color secondary = _drumCenterColor;
+            KineticPalette.RgbToHsl(primary, out dh, out double dsP, out _);
+            KineticPalette.RgbToHsl(secondary, out double ah, out double asat, out _);
+            Color opposite = _drumBadgeColor;
+            KineticPalette.RgbToHsl(opposite, out double oh, out double os, out double ol);
+            _ = dsP; _ = oh; _ = os; _ = ol;
+
+            // Expressive 3-role editorial album palette (matches soft Apple-style radial theme):
+            // 1. Ink: crisp deep charcoal softly tinted with dominant hue (#1C1B24 range)
+            double radHue = ds < 0.14 ? 0.74 : dh;
+            _phraseInkColor = KineticPalette.HslToRgb(radHue, 0.14, 0.12);
+
+            // 2. Hero primary accent: rich editorial ruby/crimson/berry/album-primary (NEVER raw neon RGB)
+            KineticPalette.RgbToHsl(dominant, out double domH, out double domS, out _);
+            KineticPalette.RgbToHsl(accent, out double accH, out double accS, out _);
+            double primaryH = accS >= 0.35 ? accH : (domS >= 0.25 ? domH : 0.96);
+            // Steer hero away from harsh electric pure blue [0.60..0.70] into refined ruby/plum/coral
+            if (primaryH >= 0.58 && primaryH <= 0.71)
+            {
+                primaryH = 0.95;
+            }
+            double primaryS = Math.Clamp(Math.Max(accS, domS) * 0.92, 0.68, 0.84);
+            _phrasePrimaryAccent = KineticPalette.HslToRgb(primaryH, primaryS, 0.43);
+
+            // 3. Secondary callout: tasteful seafoam teal / sage / coral / amber — NEVER pure blue #0000FF
+            double diffPrimarySec = Math.Abs(ah - primaryH);
+            if (diffPrimarySec > 0.5) diffPrimarySec = 1.0 - diffPrimarySec;
+            double calloutH = diffPrimarySec >= 0.22 ? ah : (primaryH + 0.45) % 1.0;
+            if (calloutH >= 0.56 && calloutH <= 0.72)
+            {
+                // Keep contrasting secondary in lush seafoam teal instead of electric RGB blue
+                calloutH = 0.45;
+            }
+            _phraseSecondaryAccent = KineticPalette.HslToRgb(calloutH, Math.Clamp(asat * 0.72, 0.54, 0.72), 0.38);
         }
 
         public void UpdateFrame(TimeSpan position, double dt)
         {
             try
             {
+                if (dt < 0.0) dt = 0.0;
+                if (dt > 0.05) dt = 0.05;
+
                 double w = _hostCanvas.ActualWidth;
                 double h = _hostCanvas.ActualHeight;
                 if (w < 40 || h < 40) return;
@@ -306,31 +436,86 @@ namespace LmenV2.Rendering.Kinetic
                 if (_cameraCanvas.Width != w) _cameraCanvas.Width = w;
                 if (_cameraCanvas.Height != h) _cameraCanvas.Height = h;
                 if (!_cameraCanvas.ClipToBounds) _cameraCanvas.ClipToBounds = true;
+                if (_fisheyeEffect != null)
+                {
+                    _fisheyeEffect.Aspect = w / Math.Max(1.0, h);
+                }
 
                 _ambientTime += dt;
 
-                // Ambient harmonic floating camera drift
-                double driftY = Math.Sin(_ambientTime * 0.9) * 4.0;
-                double driftX = Math.Cos(_ambientTime * 0.7) * 3.0;
+                double driftY = Math.Sin(_ambientTime * 0.9) * 2.0;
+                double driftX = Math.Cos(_ambientTime * 0.7) * 1.5;
 
                 if (_lyrics == null || !_lyrics.HasLyrics || _lyrics.Lines == null || _lyrics.Lines.Count == 0)
                 {
                     ShowTitleCard(true, w, h, driftX, driftY);
-                    UpdateRipples(dt);
                     return;
                 }
 
-                // Find line at current position. The moment a line reaches its end it
-                // stops being rendered: holding it through a pause left the last word
-                // parked at the top of the stage (its rise animation was already at the
-                // clamp) for seconds while no new lyric arrived.
+                if (!IsFisheyeDrumMode && _phraseScenes.Count > 0)
+                {
+                    int activeSceneIdx = -1;
+                    for (int i = 0; i < _phraseScenes.Count; i++)
+                    {
+                        var sc = _phraseScenes[i];
+                        if (position >= sc.StartTime && position < sc.EndTime)
+                        {
+                            activeSceneIdx = i;
+                            break;
+                        }
+                    }
+
+                    if (activeSceneIdx == -1)
+                    {
+                        if (ShowTitleCardForPause(position))
+                        {
+                            ShowTitleCard(true, w, h, driftX, driftY);
+                        }
+                        else if (_phraseWordAnims.Count > 0)
+                        {
+                            ShowTitleCard(false, w, h, driftX, driftY);
+                            UpdatePhraseAnimations(position, dt, w, h, holdAtEnd: true);
+                        }
+                        else
+                        {
+                            ShowTitleCard(true, w, h, driftX, driftY);
+                        }
+                        return;
+                    }
+
+                    ShowTitleCard(false, w, h, driftX, driftY);
+                    var scene = _phraseScenes[activeSceneIdx];
+
+                    if (activeSceneIdx != _currentLineIndex)
+                    {
+                        bool isSequential = _currentLineIndex >= 0 && Math.Abs(activeSceneIdx - _currentLineIndex) <= 2;
+                        _currentLineIndex = activeSceneIdx;
+                        _revealedWords = 0;
+                        _lineElapsed = 0.0;
+                        BuildPhraseLine(scene, activeSceneIdx, isSequential, w, h);
+                    }
+
+                    _lineElapsed += dt;
+                    UpdatePhraseAnimations(position, dt, w, h, holdAtEnd: false);
+                    return;
+                }
+
                 int activeLineIdx = -1;
                 for (int i = 0; i < _lyrics.Lines.Count; i++)
                 {
                     var l = _lyrics.Lines[i];
                     if (l.IsGap) continue;
 
-                    if (position >= l.StartTime && position < l.EndTime)
+                    TimeSpan effectiveEnd = l.EndTime;
+                    if (effectiveEnd <= l.StartTime)
+                    {
+                        effectiveEnd = (i + 1 < _lyrics.Lines.Count)
+                            ? _lyrics.Lines[i + 1].StartTime
+                            : l.StartTime + TimeSpan.FromSeconds(4.0);
+                        if (effectiveEnd <= l.StartTime) effectiveEnd = l.StartTime + TimeSpan.FromSeconds(3.0);
+                    }
+
+                    if (position >= l.StartTime && position < effectiveEnd)
                     {
                         activeLineIdx = i;
                         break;
@@ -343,76 +528,92 @@ namespace LmenV2.Rendering.Kinetic
                     {
                         ShowTitleCard(true, w, h, driftX, driftY);
                     }
+                    else if (_activeWordElements.Count > 0)
+                    {
+                        ShowTitleCard(false, w, h, driftX, driftY);
+                    }
                     else
                     {
-                        HideStage();
+                        ShowTitleCard(true, w, h, driftX, driftY);
                     }
-                    UpdateRipples(dt);
                     return;
                 }
 
-                // If we have an active line, hide title card and render kinetic line
                 ShowTitleCard(false, w, h, driftX, driftY);
 
-                if (activeLineIdx >= 0 && activeLineIdx < _lyrics.Lines.Count)
+                var line = _lyrics.Lines[activeLineIdx];
+                if (activeLineIdx != _currentLineIndex)
                 {
-                    var line = _lyrics.Lines[activeLineIdx];
+                    _currentLineIndex = activeLineIdx;
+                    _revealedWords = 0;
+                    _lineElapsed = 0.0;
+                    BuildDrumLine(line, w, h);
+                }
 
-                    // If new line entered, rebuild layout
-                    if (activeLineIdx != _currentLineIndex)
+                _lineElapsed += dt;
+
+                if (_activeLineWords.Count == 0 || _activeWordElements.Count == 0)
+                {
+                    return;
+                }
+
+                // Determine active sung word index
+                int activeWordIdx = 0;
+                for (int i = 0; i < _activeLineWords.Count; i++)
+                {
+                    if (position >= _activeLineWords[i].StartTime)
                     {
-                        _currentLineIndex = activeLineIdx;
-                        _revealedWords = 0;
-                        _lineElapsed = 0.0;
-                        BuildKineticLine(line, w, h);
-                    }
-
-                    _lineElapsed += dt;
-
-                    // Determine how many words are revealed
-                    int revealed = 0;
-                    if (line.Words != null && line.Words.Count > 0)
-                    {
-                        for (int i = 0; i < line.Words.Count; i++)
-                        {
-                            if (position >= line.Words[i].StartTime) revealed = i + 1;
-                        }
-                        if (revealed == 0 && position >= line.StartTime) revealed = 1;
+                        activeWordIdx = i;
                     }
                     else
                     {
-                        // Line without word sync: smoothly reveal words across line duration
-                        double lineDur = Math.Max(0.5, (line.EndTime - line.StartTime).TotalSeconds);
-                        double progress = Math.Clamp((position - line.StartTime).TotalSeconds / lineDur, 0.0, 1.0);
-                        int totalWords = Math.Max(1, _activeWordElements.Count);
-                        revealed = Math.Min(totalWords, (int)Math.Floor(progress * totalWords) + 1);
+                        break;
                     }
-
-                    // Check for new word arrival to emit ripple
-                    if (revealed > _revealedWords && _revealedWords < _activeWordElements.Count)
-                    {
-                        for (int i = _revealedWords; i < revealed && i < _activeWordElements.Count; i++)
-                        {
-                            var elem = _activeWordElements[i];
-                            if (elem.CenterX > 1.0 || elem.CenterY > 1.0)
-                            {
-                                EmitWordRipple(elem.CenterX, elem.CenterY, elem.IsHighlighted ? elem.HighlightColor : _palette.Accents[0]);
-                            }
-                        }
-                        _revealedWords = revealed;
-                    }
-
-                    // Rise the fisheye scene from below the stage up through the lens
-                    if (_fisheyeRiseActive)
-                    {
-                        UpdateFisheyeRise(position, w, h);
-                    }
-
-                    // Update word springs and layout animations
-                    UpdateWordAnimations(revealed, dt, w, h, driftX, driftY);
                 }
 
-                UpdateRipples(dt);
+                _revealedWords = activeWordIdx + 1;
+
+                double targetHead = activeWordIdx;
+                bool hasNextPeek = false;
+                if (activeWordIdx + 1 < _activeLineWords.Count)
+                {
+                    double timeToNext = (_activeLineWords[activeWordIdx + 1].StartTime - position).TotalSeconds;
+                    double curWordDur = Math.Max(0.08, (_activeLineWords[activeWordIdx + 1].StartTime - _activeLineWords[activeWordIdx].StartTime).TotalSeconds);
+
+                    if (timeToNext <= 0.48 || curWordDur <= 0.65)
+                    {
+                        hasNextPeek = true;
+                        if (timeToNext <= 0.15)
+                        {
+                            double preRoll = 1.0 - Math.Clamp(timeToNext / 0.15, 0.0, 1.0);
+                            targetHead += preRoll * 0.22;
+                        }
+                    }
+                }
+
+                if (Math.Abs(targetHead - _drumScrollSpring.Value) > 2.5)
+                {
+                    _drumScrollSpring.Value = targetHead;
+                    _drumScrollSpring.Velocity = 0.0;
+                    _drumDepthSpring.Value = Math.Clamp(targetHead, 0.0, 2.0);
+                    _drumDepthSpring.Velocity = 0.0;
+                }
+
+                _drumScrollSpring.Target = targetHead;
+                _drumScrollSpring.Update(dt);
+
+                double targetDepth = Math.Clamp(targetHead, 0.0, 2.0);
+                _drumDepthSpring.Target = targetDepth;
+                _drumDepthSpring.Update(dt);
+
+                UpdateDrumWordAnimations(
+                    _drumScrollSpring.Value,
+                    _drumDepthSpring.Value,
+                    activeWordIdx,
+                    hasNextPeek,
+                    dt,
+                    w,
+                    h);
             }
             catch (Exception ex)
             {
@@ -420,11 +621,6 @@ namespace LmenV2.Rendering.Kinetic
             }
         }
 
-        /// <summary>
-        /// Decides what fills a no-lyric moment: the full "now playing" card for the
-        /// intro, the outro, explicit instrumental breaks and long silences, or a
-        /// clean stage for the brief pauses between consecutive lyric lines.
-        /// </summary>
         private bool ShowTitleCardForPause(TimeSpan position)
         {
             var lines = _lyrics?.Lines;
@@ -467,8 +663,6 @@ namespace LmenV2.Rendering.Kinetic
                 _titleCardPanel.Visibility = Visibility.Collapsed;
             }
 
-            // The next line must rebuild from scratch rather than replay the finished
-            // scene's cached (already-risen) layout.
             _currentLineIndex = -2;
         }
 
@@ -501,10 +695,6 @@ namespace LmenV2.Rendering.Kinetic
                 {
                     _cameraCanvas.Visibility = Visibility.Collapsed;
                 }
-
-                // Title card covers the stage: drop the fisheye lens so it is not
-                // left bound to a hidden canvas when the next line is built.
-                DetachFisheyeLens();
             }
             else
             {
@@ -523,765 +713,143 @@ namespace LmenV2.Rendering.Kinetic
             }
         }
 
-        private void BuildKineticLine(LyricLine line, double stageW, double stageH)
+        #region Video Drum Builder & Per-Frame Animator
+
+        private void BuildDrumLine(LyricLine line, double stageW, double stageH)
         {
             _activeWordElements.Clear();
+            _activeLineWords.Clear();
             _cameraCanvas.Children.Clear();
-            _activeGraphPaths.Clear();
-            _layoutRoot = null;
-            DetachFisheyeLens();
 
-            _currentScene = KineticLayout.ChooseScene(line, _songSeed, _genre, _activeTemplateChoice);
-            var template = _currentScene.Template;
+            _cameraRotateTransform.Angle = 0.0;
+            _cameraScaleTransform.ScaleX = 1.0;
+            _cameraScaleTransform.ScaleY = 1.0;
+            _cameraTranslateTransform.X = 0.0;
+            _cameraTranslateTransform.Y = 0.0;
 
-            // Camera tilt
-            _cameraRotateTransform.Angle = _currentScene.TiltDeg;
-            _cameraRotateTransform.CenterX = stageW / 2.0;
-            _cameraRotateTransform.CenterY = stageH / 2.0;
-
-            uint lineSeed = _songSeed ^ KineticLayout.HashString(line.Text);
-            var highlights = KineticLayout.GetHighlightIndices(line, lineSeed);
-
-            // Fallback word list if line has no words
-            var words = (line.Words != null && line.Words.Count > 0)
+            // NEVER split a word into syllable fragments on this stage. The
+            // scroller's word timings are the truth; when a line has none,
+            // fall back to evenly spreading the plain words across the line
+            // span so every drum slot still gets its own correct interval.
+            List<LyricWord> usable = (line.Words != null && line.Words.Count > 0)
                 ? line.Words
-                : CreateFallbackWords(line.Text);
+                : CreateFallbackWords(line.Text, line.StartTime, line.EndTime);
 
-            if (words == null || words.Count == 0)
+            if (usable == null || usable.Count == 0)
             {
                 ShowTitleCard(true, stageW, stageH, 0, 0);
                 return;
             }
 
-            switch (template)
+            // One word per drum slot, with a monotonic non-overlapping timeline.
+            // Parser output can leave words zero-length, stacked at the same
+            // instant, or out of order; normalize defensively so the drum
+            // spring never has to chase impossible targets (the visible jitter).
+            double lineSpan = Math.Max(0.1, (line.EndTime - line.StartTime).TotalSeconds);
+            double cursor = line.StartTime.TotalSeconds;
+            for (int i = 0; i < usable.Count; i++)
             {
-                case KineticTemplate.Stack:
-                    BuildStackLayout(words, line, highlights, lineSeed, stageW, stageH);
-                    break;
-                case KineticTemplate.Slide:
-                    BuildSlideLayout(words, line, highlights, lineSeed, stageW, stageH);
-                    break;
-                case KineticTemplate.Zoom:
-                    BuildZoomLayout(words, line, highlights, lineSeed, stageW, stageH);
-                    break;
-                case KineticTemplate.Letters:
-                    BuildLettersLayout(words, line, highlights, lineSeed, stageW, stageH);
-                    break;
-                case KineticTemplate.Scatter:
-                    BuildScatterLayout(words, line, highlights, lineSeed, stageW, stageH);
-                    break;
-                case KineticTemplate.Graph:
-                    BuildGraphLayout(words, line, highlights, lineSeed, stageW, stageH);
-                    break;
-                case KineticTemplate.Sticker:
-                    BuildStickerLayout(words, line, highlights, lineSeed, stageW, stageH);
-                    break;
-                case KineticTemplate.Fisheye:
-                    BuildFisheyeLayout(words, line, highlights, lineSeed, stageW, stageH);
-                    break;
-                case KineticTemplate.Flow:
-                default:
-                    BuildFlowLayout(words, line, highlights, lineSeed, stageW, stageH);
-                    break;
+                string text = CleanWordText(usable[i].Text);
+                if (string.IsNullOrWhiteSpace(text)) continue;
+
+                double start = usable[i].StartTime.TotalSeconds;
+                double end = usable[i].EndTime.TotalSeconds;
+                if (end <= start) end = start + Math.Max(0.05, lineSpan / Math.Max(1, usable.Count));
+                if (start < cursor) start = cursor;
+                if (end <= start) end = start + 0.05;
+
+                _activeLineWords.Add(new LyricWord
+                {
+                    Index = _activeLineWords.Count,
+                    Text = text,
+                    StartTime = TimeSpan.FromSeconds(start),
+                    EndTime = TimeSpan.FromSeconds(end)
+                });
+                cursor = end;
             }
 
-            // Apply FitBox scaling so content never overflows stage bounds
-            _layoutRoot = _cameraCanvas.Children.Count > 0
-                ? _cameraCanvas.Children[^1] as FrameworkElement
-                : null;
-            ApplyFitBox(stageW, stageH);
-        }
+            // Base font size scaled to stage height (accounting for FisheyeEffect center magnification)
+            _drumBaseFontSize = Math.Clamp(Math.Min(stageH * 0.135, stageW * 0.132), 30.0, 118.0);
 
-        private List<LyricWord> CreateFallbackWords(string text)
-        {
-            var list = new List<LyricWord>();
-            if (string.IsNullOrWhiteSpace(text)) return list;
-            var parts = text.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
-            foreach (var p in parts)
+            for (int i = 0; i < _activeLineWords.Count; i++)
             {
-                list.Add(new LyricWord { Text = p });
+                string text = _activeLineWords[i].Text;
+                var elem = CreateDrumWordElement(text, _drumBaseFontSize, stageW);
+                _activeWordElements.Add(elem);
+                _cameraCanvas.Children.Add(elem.Container);
             }
-            return list;
+
+            _drumScrollSpring = KineticSpring.Create(0.0, 260.0, 28.0);
+            _drumDepthSpring = KineticSpring.Create(0.0, 210.0, 25.0);
         }
 
-        #region Template Builders
-
-        private void BuildStackLayout(List<LyricWord> words, LyricLine line, HashSet<int> highlights, uint seed, double stageW, double stageH)
+        private static string CleanWordText(string text)
         {
-            var rng = KineticLayout.CreateRng(seed);
-            bool alignLeft = rng() < 0.5;
+            if (string.IsNullOrWhiteSpace(text)) return "";
+            // Trim trailing commas/periods while keeping apostrophes (e.g. "I'm")
+            return text.Trim().Trim(',', '.', ';', ':', '!', '?', '"', '“', '”');
+        }
 
-            int maxRows = Math.Min(4, Math.Max(2, (int)Math.Ceiling(words.Count / 2.0)));
-            var rows = KineticLayout.GroupRows(words, maxRows);
+        private KineticWordElement CreateDrumWordElement(string text, double baseFontSize, double stageW)
+        {
+            // Fit long words so they never overflow the stage width even when magnified
+            double visualEm = Math.Max(1.8, KineticLayout.VisualLength(text));
+            double maxAllowedFont = (stageW * 0.62) / (visualEm * 0.62);
+            double wordFontSize = Math.Min(baseFontSize, maxAllowedFont);
+            double widthFitRatio = wordFontSize / Math.Max(1.0, baseFontSize);
 
-            double baseFontSize = FitFontToRows(rows, stageW * 0.86, stageH * 0.65, 16.0, 72.0);
+            var textBrush = new SolidColorBrush(Colors.White);
+            var boxBrush = new SolidColorBrush(_drumBadgeColor);
 
-            var rootStack = new StackPanel
+            var tb = new TextBlock
             {
-                Orientation = Orientation.Vertical,
-                HorizontalAlignment = alignLeft ? HorizontalAlignment.Left : HorizontalAlignment.Right
+                Text = text,
+                FontFamily = new FontFamily("Inter, Helvetica Neue, Arial, Segoe UI"),
+                FontWeight = FontWeights.Bold,
+                FontSize = wordFontSize,
+                Foreground = textBrush,
+                TextAlignment = TextAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+                // Tight negative vertical margins trim internal ascent/descent padding
+                // so the badge hugs the glyphs like a razor-tight cut vinyl strip.
+                Margin = new Thickness(0, -wordFontSize * 0.22, 0, -wordFontSize * 0.18)
             };
 
-            int wordIdx = 0;
-            for (int r = 0; r < rows.Count; r++)
+            var badge = new Border
             {
-                var rowPanel = new StackPanel
-                {
-                    Orientation = Orientation.Horizontal,
-                    HorizontalAlignment = alignLeft ? HorizontalAlignment.Left : HorizontalAlignment.Right,
-                    Margin = new Thickness(0, 0, 0, baseFontSize * 0.08)
-                };
-
-                foreach (var w in rows[r])
-                {
-                    int i = wordIdx++;
-                    bool isHigh = highlights.Contains(i);
-                    Color col = isHigh ? _palette.Accents[(seed >> 3) % 3] : Colors.White;
-
-                    var elem = CreateWordElement(w.Text, baseFontSize, col, isHigh, KineticTemplate.Stack);
-                    // Entrance: slide up from +0.7em with scale
-                    elem.TranslateYSpring = KineticSpring.Create(baseFontSize * 0.70, 150.0, 24.5);
-                    elem.ScaleYSpring = KineticSpring.Create(1.30, 150.0, 24.5);
-                    elem.ScaleXSpring = KineticSpring.Create(0.90, 150.0, 24.5);
-                    elem.OpacitySpring = KineticSpring.Create(0.0, 160.0, 25.0);
-
-                    _activeWordElements.Add(elem);
-                    rowPanel.Children.Add(elem.Container);
-                }
-
-                rootStack.Children.Add(rowPanel);
-            }
-
-            _cameraCanvas.Children.Add(rootStack);
-        }
-
-        private void BuildSlideLayout(List<LyricWord> words, LyricLine line, HashSet<int> highlights, uint seed, double stageW, double stageH)
-        {
-            var rng = KineticLayout.CreateRng(seed + 5);
-            int maxRows = Math.Min(3, Math.Max(1, (int)Math.Ceiling(words.Count / 2.0)));
-            var rows = KineticLayout.GroupRows(words, maxRows);
-
-            double baseFontSize = FitFontToRows(rows, stageW * 0.88, stageH * 0.68, 18.0, 80.0);
-            bool reverse = rng() < 0.5;
-
-            var rootStack = new StackPanel
-            {
-                Orientation = Orientation.Vertical,
-                HorizontalAlignment = HorizontalAlignment.Center
+                Background = boxBrush,
+                CornerRadius = new CornerRadius(0),
+                Padding = new Thickness(wordFontSize * 0.05, 0, wordFontSize * 0.05, 0),
+                Child = tb,
+                VerticalAlignment = VerticalAlignment.Center
             };
 
-            int wordIdx = 0;
-            for (int r = 0; r < rows.Count; r++)
+            var rowPanel = new StackPanel
             {
-                bool fromLeft = (r % 2 == 0) != reverse;
-                double indent = (reverse ? rows.Count - 1 - r : r) * (stageW * 0.035);
-
-                var rowPanel = new StackPanel
-                {
-                    Orientation = Orientation.Horizontal,
-                    Margin = new Thickness(indent, 0, 0, baseFontSize * 0.06)
-                };
-
-                foreach (var w in rows[r])
-                {
-                    int i = wordIdx++;
-                    bool isHigh = highlights.Contains(i);
-                    Color col = isHigh ? _palette.Accents[(seed >> 3) % 3] : Colors.White;
-
-                    var elem = CreateWordElement(w.Text, baseFontSize, col, isHigh, KineticTemplate.Slide);
-                    // Slide horizontally from edge with skew
-                    elem.TranslateXSpring = KineticSpring.Create(fromLeft ? -stageW * 0.15 : stageW * 0.25, 120.0, 22.0);
-                    elem.SkewX = fromLeft ? -10.0 : 16.0;
-                    elem.ScaleXSpring = KineticSpring.Create(fromLeft ? 1.20 : 1.45, 120.0, 22.0);
-                    elem.ScaleYSpring = KineticSpring.Create(0.85, 120.0, 22.0);
-                    elem.OpacitySpring = KineticSpring.Create(0.0, 150.0, 24.0);
-
-                    _activeWordElements.Add(elem);
-                    rowPanel.Children.Add(elem.Container);
-                }
-
-                rootStack.Children.Add(rowPanel);
-            }
-
-            _cameraCanvas.Children.Add(rootStack);
-        }
-
-        private void BuildZoomLayout(List<LyricWord> words, LyricLine line, HashSet<int> highlights, uint seed, double stageW, double stageH)
-        {
-            int maxRows = Math.Min(4, Math.Max(1, (int)Math.Ceiling(words.Count / 2.0)));
-            var rows = KineticLayout.GroupRows(words, maxRows);
-
-            double baseFontSize = FitFontToRows(rows, stageW * 0.88, stageH * 0.68, 18.0, 76.0);
-
-            var rootStack = new StackPanel
-            {
-                Orientation = Orientation.Vertical,
-                HorizontalAlignment = HorizontalAlignment.Center
-            };
-
-            int wordIdx = 0;
-            for (int r = 0; r < rows.Count; r++)
-            {
-                var rowPanel = new StackPanel
-                {
-                    Orientation = Orientation.Horizontal,
-                    HorizontalAlignment = HorizontalAlignment.Center,
-                    Margin = new Thickness(0, 0, 0, baseFontSize * 0.08)
-                };
-
-                foreach (var w in rows[r])
-                {
-                    int i = wordIdx++;
-                    bool isHigh = highlights.Contains(i);
-                    Color col = isHigh ? _palette.Accents[(seed >> 3) % 3] : Colors.White;
-
-                    var elem = CreateWordElement(w.Text, baseFontSize, col, isHigh, KineticTemplate.Zoom);
-                    // Zoom entrance: flies in from huge scale (2.6x)
-                    elem.ScaleXSpring = KineticSpring.Create(2.6, 90.0, 18.0);
-                    elem.ScaleYSpring = KineticSpring.Create(1.95, 90.0, 18.0);
-                    elem.SkewX = -10.0;
-                    elem.OpacitySpring = KineticSpring.Create(0.0, 120.0, 20.0);
-
-                    _activeWordElements.Add(elem);
-                    rowPanel.Children.Add(elem.Container);
-                }
-
-                rootStack.Children.Add(rowPanel);
-            }
-
-            _cameraCanvas.Children.Add(rootStack);
-        }
-
-        private void BuildLettersLayout(List<LyricWord> words, LyricLine line, HashSet<int> highlights, uint seed, double stageW, double stageH)
-        {
-            var rng = KineticLayout.CreateRng(seed + 9);
-            bool fromTop = rng() < 0.5;
-
-            int maxRows = Math.Min(4, Math.Max(1, (int)Math.Ceiling(words.Count / 2.0)));
-            var rows = KineticLayout.GroupRows(words, maxRows);
-
-            double baseFontSize = FitFontToRows(rows, stageW * 0.88, stageH * 0.68, 16.0, 72.0);
-
-            var rootStack = new StackPanel
-            {
-                Orientation = Orientation.Vertical,
-                HorizontalAlignment = HorizontalAlignment.Center
-            };
-
-            int wordIdx = 0;
-            for (int r = 0; r < rows.Count; r++)
-            {
-                var rowPanel = new StackPanel
-                {
-                    Orientation = Orientation.Horizontal,
-                    HorizontalAlignment = HorizontalAlignment.Center,
-                    Margin = new Thickness(0, 0, 0, baseFontSize * 0.08)
-                };
-
-                foreach (var w in rows[r])
-                {
-                    int i = wordIdx++;
-                    bool isHigh = highlights.Contains(i);
-                    Color col = isHigh ? _palette.Accents[(seed >> 3) % 3] : Colors.White;
-
-                    var elem = CreateLettersElement(w.Text, baseFontSize, col, isHigh, fromTop);
-                    _activeWordElements.Add(elem);
-                    rowPanel.Children.Add(elem.Container);
-                }
-
-                rootStack.Children.Add(rowPanel);
-            }
-
-            _cameraCanvas.Children.Add(rootStack);
-        }
-
-        private void BuildScatterLayout(List<LyricWord> words, LyricLine line, HashSet<int> highlights, uint seed, double stageW, double stageH)
-        {
-            var rng = KineticLayout.CreateRng(seed);
-            double totalLen = 0;
-            foreach (var w in words) totalLen += KineticLayout.VisualLength(w.Text);
-
-            double baseFontSize = Math.Clamp(stageW * 0.80 / Math.Max(10.0, totalLen / 2.6), 22.0, 58.0);
-
-            var wrapPanel = new WrapPanel
-            {
-                MaxWidth = stageW * 0.86,
+                Orientation = Orientation.Horizontal,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center
             };
 
-            for (int i = 0; i < words.Count; i++)
+            SolidColorBrush? iconBrush = null;
+            FrameworkElement? iconElement = TryCreateWordIcon(text, wordFontSize, _drumBadgeIcon, out bool iconOnLeft, out iconBrush);
+
+            if (iconElement != null && iconOnLeft)
             {
-                var w = words[i];
-                bool isHigh = highlights.Contains(i);
-                Color col = isHigh ? _palette.Accents[(seed >> 3) % 3] : Colors.White;
-
-                double scale = 0.70 + rng() * 0.55;
-                double fontSize = baseFontSize * scale;
-                double offsetY = (rng() - 0.5) * baseFontSize * 0.40;
-                double fromX = (rng() - 0.5) * stageW * 0.20;
-                double fromY = (rng() - 0.5) * stageH * 0.15;
-
-                var elem = CreateWordElement(w.Text, fontSize, col, isHigh, KineticTemplate.Scatter);
-                elem.TranslateXSpring = KineticSpring.Create(fromX, 140.0, 23.0);
-                elem.TranslateYSpring = KineticSpring.Create(fromY + offsetY, 140.0, 23.0);
-                elem.ScaleXSpring = KineticSpring.Create(0.65, 140.0, 23.0);
-                elem.ScaleYSpring = KineticSpring.Create(0.65, 140.0, 23.0);
-                elem.OpacitySpring = KineticSpring.Create(0.0, 160.0, 24.0);
-                elem.Container.Margin = new Thickness(baseFontSize * 0.18, baseFontSize * 0.10, baseFontSize * 0.18, baseFontSize * 0.10);
-
-                _activeWordElements.Add(elem);
-                wrapPanel.Children.Add(elem.Container);
+                rowPanel.Children.Add(iconElement);
             }
 
-            _cameraCanvas.Children.Add(wrapPanel);
-        }
+            rowPanel.Children.Add(badge);
 
-        private void BuildGraphLayout(List<LyricWord> words, LyricLine line, HashSet<int> highlights, uint seed, double stageW, double stageH)
-        {
-            var rng = KineticLayout.CreateRng(seed ^ 0x2545F491u);
-            double trunkFont = Math.Clamp(Math.Min(stageH * 0.13, stageW * 0.075), 24.0, 54.0);
-            double leafFont = trunkFont * 0.46;
-
-            var graphCanvas = new Canvas
+            if (iconElement != null && !iconOnLeft)
             {
-                Width = stageW * 0.88,
-                Height = stageH * 0.68,
-                ClipToBounds = false
-            };
-
-            double curX = stageW * 0.05;
-            double curY = stageH * 0.28;
-            double waveAmp = trunkFont * 0.75;
-
-            var trunkPoints = new List<Point>();
-
-            for (int i = 0; i < words.Count; i++)
-            {
-                var w = words[i];
-                bool isHigh = highlights.Contains(i);
-                Color col = isHigh ? _palette.Accents[(seed >> 3) % 3] : Colors.White;
-
-                string clean = w.Text.Trim().ToLowerInvariant();
-                bool isLeaf = (clean.Length <= 2 || clean == "the" || clean == "to" || clean == "of" || clean == "in" || clean == "on" || clean == "my");
-
-                double fontSize = isLeaf ? leafFont : trunkFont;
-                var elem = CreateWordElement(w.Text, fontSize, col, isHigh, KineticTemplate.Graph);
-
-                double wordW = KineticLayout.VisualLength(w.Text) * fontSize;
-                double targetX = curX;
-                double targetY = curY + (isLeaf ? trunkFont * 0.85 : Math.Sin(i * 1.2 + seed) * waveAmp);
-
-                Canvas.SetLeft(elem.Container, targetX);
-                Canvas.SetTop(elem.Container, targetY);
-
-                elem.ScaleXSpring = KineticSpring.Create(0.4, 150.0, 24.0);
-                elem.ScaleYSpring = KineticSpring.Create(0.4, 150.0, 24.0);
-                elem.OpacitySpring = KineticSpring.Create(0.0, 160.0, 24.0);
-
-                if (!isLeaf)
-                {
-                    trunkPoints.Add(new Point(targetX + wordW / 2.0, targetY + fontSize / 2.0));
-                }
-
-                _activeWordElements.Add(elem);
-                graphCanvas.Children.Add(elem.Container);
-
-                curX += wordW + trunkFont * 0.45;
-                if (curX > stageW * 0.75 && i < words.Count - 2)
-                {
-                    curX = stageW * 0.05;
-                    curY += trunkFont * 2.2;
-                }
+                rowPanel.Children.Add(iconElement);
             }
 
-            // Draw smooth bezier vine connecting trunk words
-            if (trunkPoints.Count > 1)
-            {
-                var pathGeom = new PathGeometry();
-                var figure = new PathFigure { StartPoint = trunkPoints[0], IsClosed = false };
-
-                for (int i = 1; i < trunkPoints.Count; i++)
-                {
-                    var p0 = trunkPoints[i - 1];
-                    var p1 = trunkPoints[i];
-                    double midX = (p0.X + p1.X) / 2.0;
-                    figure.Segments.Add(new BezierSegment(
-                        new Point(midX, p0.Y),
-                        new Point(midX, p1.Y),
-                        p1,
-                        true
-                    ));
-                }
-
-                pathGeom.Figures.Add(figure);
-
-                var vinePath = new Path
-                {
-                    Data = pathGeom,
-                    Stroke = new SolidColorBrush(Color.FromArgb(90, 255, 255, 255)),
-                    StrokeThickness = 2.0,
-                    StrokeEndLineCap = PenLineCap.Round,
-                    StrokeStartLineCap = PenLineCap.Round,
-                    IsHitTestVisible = false
-                };
-
-                _activeGraphPaths.Add(vinePath);
-                graphCanvas.Children.Insert(0, vinePath);
-            }
-
-            _cameraCanvas.Children.Add(graphCanvas);
-        }
-
-        private void BuildFlowLayout(List<LyricWord> words, LyricLine line, HashSet<int> highlights, uint seed, double stageW, double stageH)
-        {
-            int maxRows = Math.Min(4, Math.Max(1, (int)Math.Ceiling(words.Count / 2.5)));
-            var rows = KineticLayout.GroupRows(words, maxRows);
-
-            double baseFontSize = FitFontToRows(rows, stageW * 0.86, stageH * 0.66, 18.0, 64.0);
-
-            var rootStack = new StackPanel
-            {
-                Orientation = Orientation.Vertical,
-                HorizontalAlignment = HorizontalAlignment.Center
-            };
-
-            int wordIdx = 0;
-            for (int r = 0; r < rows.Count; r++)
-            {
-                var rowPanel = new StackPanel
-                {
-                    Orientation = Orientation.Horizontal,
-                    HorizontalAlignment = HorizontalAlignment.Center,
-                    Margin = new Thickness(0, 0, 0, baseFontSize * 0.08)
-                };
-
-                foreach (var w in rows[r])
-                {
-                    int i = wordIdx++;
-                    bool isHigh = highlights.Contains(i);
-                    Color col = isHigh ? _palette.Accents[(seed >> 3) % 3] : Colors.White;
-
-                    var elem = CreateWordElement(w.Text, baseFontSize, col, isHigh, KineticTemplate.Flow);
-                    // Flow layout: all words visible at 0.32 opacity, lights up to 1.0 when sung
-                    elem.Container.Opacity = 0.32;
-                    elem.TargetOpacity = 0.32;
-                    elem.ScaleXSpring = KineticSpring.Create(1.0, 200.0, 26.0);
-                    elem.ScaleYSpring = KineticSpring.Create(1.0, 200.0, 26.0);
-
-                    _activeWordElements.Add(elem);
-                    rowPanel.Children.Add(elem.Container);
-                }
-
-                rootStack.Children.Add(rowPanel);
-            }
-
-            _cameraCanvas.Children.Add(rootStack);
-        }
-
-        /// <summary>
-        /// Lyric-video "sticker" style: die-cut vinyl sticker badges with crisp outlines,
-        /// jaunty angles, glossy highlight type, hand-drawn doodles, and punchy pop springs.
-        /// </summary>
-        private void BuildStickerLayout(List<LyricWord> words, LyricLine line, HashSet<int> highlights, uint seed, double stageW, double stageH)
-        {
-            var rng = KineticLayout.CreateRng(seed ^ 0x9E3779B9u);
-
-            // Poster-like stack: one word per row until the line gets long, then
-            // balance into at most four rows so the cut-outs stay oversized.
-            int maxRows = Math.Min(4, Math.Max(1, words.Count));
-            var rows = KineticLayout.GroupRows(words, maxRows);
-
-            double baseFontSize = FitFontToRows(rows, stageW * 0.84, stageH * 0.66, 26.0, 132.0);
-
-            Color pink = _palette.Accents[0];
-            Color red = _palette.Accents[1];
-
-            var root = new StackPanel
-            {
-                Orientation = Orientation.Vertical,
-                HorizontalAlignment = HorizontalAlignment.Center
-            };
-
-            int wordIdx = 0;
-            for (int r = 0; r < rows.Count; r++)
-            {
-                var rowPanel = new StackPanel
-                {
-                    Orientation = Orientation.Horizontal,
-                    HorizontalAlignment = HorizontalAlignment.Center,
-                    VerticalAlignment = VerticalAlignment.Center,
-                    Margin = new Thickness(baseFontSize * 0.04, 0, baseFontSize * 0.04, baseFontSize * 0.03)
-                };
-
-                for (int k = 0; k < rows[r].Count; k++)
-                {
-                    var w = rows[r][k];
-                    int i = wordIdx++;
-                    bool isHigh = highlights.Contains(i);
-
-                    double kind = rng();
-                    double rotation = (rng() - 0.5) * 8.0;
-                    Color stickerTint = rng() < 0.58 ? pink : red;
-
-                    KineticWordElement elem;
-                    if (kind < 0.42)
-                    {
-                        elem = CreateStickerGlossElement(w.Text, baseFontSize * (0.96 + rng() * 0.20), isHigh ? pink : red, isHigh);
-                    }
-                    else
-                    {
-                        elem = CreateStickerBlockElement(w.Text, baseFontSize, stickerTint, Colors.White, isHigh);
-                    }
-
-                    elem.BaseRotation = rotation;
-                    elem.LensBaseOffsetY = (r - (rows.Count - 1) * 0.5) * baseFontSize * 1.35;
-                    elem.WobblePhase = rng() * Math.PI * 2.0;
-                    elem.RotateTransform.Angle = rotation;
-                    elem.RiseOffset = 0;
-                    elem.ScaleXSpring = KineticSpring.Create(1.0, 190.0, 22.0);
-                    elem.ScaleYSpring = KineticSpring.Create(1.0, 190.0, 22.0);
-                    elem.OpacitySpring = KineticSpring.Create(0.42, 180.0, 22.0);
-
-                    _activeWordElements.Add(elem);
-
-                    if (k == 0 && rng() < 0.35)
-                    {
-                        rowPanel.Children.Add(CreateStickerDoodle((int)(rng() * 4.0), baseFontSize * 1.0, pink, rng));
-                    }
-
-                    rowPanel.Children.Add(elem.Container);
-
-                    if (k == rows[r].Count - 1 && rng() < 0.35)
-                    {
-                        rowPanel.Children.Add(CreateStickerDoodle((int)(rng() * 4.0), baseFontSize * 0.9, red, rng));
-                    }
-                }
-
-                root.Children.Add(rowPanel);
-            }
-
-            _cameraCanvas.Children.Add(root);
-
-            // Measure the assembled stack once so oversized lines can be fitted to
-            // the stage instead of spilling past its left/right edges.
-            root.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-            double layoutW = Math.Max(1.0, root.DesiredSize.Width);
-            double layoutH = Math.Max(1.0, root.DesiredSize.Height);
-            double fit = Math.Min(
-                1.0,
-                Math.Min(stageW * 0.92 / layoutW, stageH * 0.92 / layoutH));
-            _stickerFitScale = new ScaleTransform(fit, fit);
-
-            // The lens swells the stack while it crosses the middle; cap the
-            // horizontal swell so no word can be pushed outside the stage.
-            double fittedW = layoutW * fit;
-            _stickerLensXCap = Math.Clamp(stageW * 0.97 / (fittedW * 1.16), 1.0, 1.38);
-
-            // Sticker lyrics ride up through the fisheye lens: they enter from below
-            // the stage, swell as they cross the lens center, then fade out the top.
-            _fisheyeLensScale = new ScaleTransform(1, 1);
-            _fisheyeRiseTransform = new TranslateTransform(0, stageH * 0.62);
-            _fisheyeRiseOffsetY = stageH * 0.62;
-            var lensGroup = new TransformGroup();
-            lensGroup.Children.Add(_stickerFitScale);
-            lensGroup.Children.Add(_fisheyeLensScale);
-            lensGroup.Children.Add(_fisheyeRiseTransform);
-            root.RenderTransform = lensGroup;
-            root.RenderTransformOrigin = new Point(0.5, 0.5);
-            _fisheyeRiseActive = true;
-            _fisheyeLineStart = line.StartTime;
-            _fisheyeLineEnd = line.EndTime;
-            AttachFisheyeLens(stageW, stageH);
-        }
-
-        private void AttachFisheyeLens(double stageW, double stageH)
-        {
-            _cameraCanvas.Width = stageW;
-            _cameraCanvas.Height = stageH;
-            _cameraCanvas.ClipToBounds = true;
-
-            // The lens is simulated with per-word scale/offset in UpdateWordAnimations.
-            // A full-stage ShaderEffect is avoided on purpose: WPF re-rasterises effect
-            // input at a lower resolution, which turns large sticker type into a blurry
-            // smear (and renders nothing at all on some GPUs).
-            if (_cameraCanvas.Effect != null)
-            {
-                _cameraCanvas.Effect = null;
-            }
-        }
-
-        /// <summary>
-        /// Verci-inspired Fisheye Lens style: real barrel-lens pixel shader warping lyrics
-        /// and paired emojis as they glide vertically through the center of the lens.
-        /// </summary>
-        private void BuildFisheyeLayout(List<LyricWord> words, LyricLine line, HashSet<int> highlights, uint seed, double stageW, double stageH)
-        {
-            var rng = KineticLayout.CreateRng(seed);
-
-            int maxRows = Math.Min(3, Math.Max(1, (int)Math.Ceiling(words.Count / 3.0)));
-            var rows = KineticLayout.GroupRows(words, maxRows);
-
-            double baseFontSize = FitFontToRows(rows, stageW * 0.76, stageH * 0.52, 28.0, 96.0);
-
-            var root = new StackPanel
-            {
-                Orientation = Orientation.Vertical,
-                HorizontalAlignment = HorizontalAlignment.Center
-            };
-
-            Color accentCol = _palette.Accents[0];
-
-            int wordIdx = 0;
-            for (int r = 0; r < rows.Count; r++)
-            {
-                var rowPanel = new StackPanel
-                {
-                    Orientation = Orientation.Horizontal,
-                    HorizontalAlignment = HorizontalAlignment.Center,
-                    VerticalAlignment = VerticalAlignment.Center,
-                    Margin = new Thickness(0, 0, 0, baseFontSize * 0.12)
-                };
-
-                for (int k = 0; k < rows[r].Count; k++)
-                {
-                    var w = rows[r][k];
-                    int i = wordIdx++;
-                    bool isHigh = highlights.Contains(i);
-
-                    var scale = new ScaleTransform(1, 1);
-                    var translate = new TranslateTransform(0, 0);
-                    var tg = new TransformGroup();
-                    tg.Children.Add(scale);
-                    tg.Children.Add(translate);
-
-                    Color wordColor = isHigh ? accentCol : Colors.White;
-
-                    var tb = new TextBlock
-                    {
-                        Text = w.Text.ToUpperInvariant(),
-                        FontFamily = new FontFamily("Segoe UI, Inter"),
-                        FontWeight = FontWeights.Bold,
-                        FontSize = baseFontSize,
-                        Foreground = new SolidColorBrush(wordColor),
-                        RenderTransform = tg,
-                        RenderTransformOrigin = new Point(0.5, 0.5),
-                        Margin = new Thickness(baseFontSize * 0.09, 0, baseFontSize * 0.09, 0),
-                        Effect = DefaultWordShadow,
-                        Opacity = 0.35
-                    };
-
-                    var elem = new KineticWordElement
-                    {
-                        Container = tb,
-                        TextBlock = tb,
-                        ScaleTransform = scale,
-                        TranslateTransform = translate,
-                        SkewTransform = new SkewTransform(0, 0),
-                        RotateTransform = new RotateTransform(0),
-                        ScaleXSpring = KineticSpring.Create(1.0, 210.0, 24.0),
-                        ScaleYSpring = KineticSpring.Create(1.0, 210.0, 24.0),
-                        TranslateXSpring = KineticSpring.Create(0.0),
-                        TranslateYSpring = KineticSpring.Create(0.0),
-                        OpacitySpring = KineticSpring.Create(0.35, 190.0, 22.0),
-                        TargetOpacity = 0.35,
-                        IsHighlighted = isHigh,
-                        HighlightColor = wordColor,
-                        Template = KineticTemplate.Fisheye,
-                        LensBaseOffsetY = (r - (rows.Count - 1) * 0.5) * baseFontSize * 1.32
-                    };
-
-                    _activeWordElements.Add(elem);
-                    rowPanel.Children.Add(tb);
-
-                    // Verci word-to-symbol emoji pairing:
-                    string? symbol = LyricSymbolMapper.TryGetSymbol(w.Text);
-                    if (symbol != null)
-                    {
-                        var symbolBlock = new TextBlock
-                        {
-                            Text = symbol,
-                            FontSize = baseFontSize * 0.70,
-                            VerticalAlignment = VerticalAlignment.Center,
-                            Margin = new Thickness(baseFontSize * 0.04, 0, baseFontSize * 0.08, 0),
-                            Opacity = 0.55
-                        };
-                        rowPanel.Children.Add(symbolBlock);
-                    }
-                }
-
-                root.Children.Add(rowPanel);
-            }
-
-            _cameraCanvas.Children.Add(root);
-
-            // Connect vertical rise through the lens
-            _stickerFitScale = null;
-            _stickerLensXCap = 1.38;
-            _fisheyeLensScale = new ScaleTransform(1, 1);
-            _fisheyeRiseTransform = new TranslateTransform(0, 0);
-            var lensGroup = new TransformGroup();
-            lensGroup.Children.Add(_fisheyeLensScale);
-            lensGroup.Children.Add(_fisheyeRiseTransform);
-            root.RenderTransform = lensGroup;
-            root.RenderTransformOrigin = new Point(0.5, 0.5);
-            _fisheyeRiseActive = true;
-            _fisheyeLineStart = line.StartTime;
-            _fisheyeLineEnd = line.EndTime;
-
-            AttachFisheyeLens(stageW, stageH);
-        }
-
-        private void DetachFisheyeLens()
-        {
-            _fisheyeRiseActive = false;
-            _fisheyeRiseTransform = null;
-            _fisheyeLensScale = null;
-            _stickerFitScale = null;
-            _stickerLensXCap = 1.38;
-            _fisheyeRiseOffsetY = 0.0;
-            if (_cameraCanvas.Effect != null)
-            {
-                _cameraCanvas.Effect = null;
-            }
-        }
-
-        private void UpdateFisheyeRise(TimeSpan position, double stageW, double stageH)
-        {
-            if (!_fisheyeRiseActive || _fisheyeRiseTransform == null) return;
-
-            double duration = Math.Max(0.5, (_fisheyeLineEnd - _fisheyeLineStart).TotalSeconds);
-            double progress = Math.Clamp((position - _fisheyeLineStart).TotalSeconds / duration, 0.0, 1.0);
-
-            // Continuous upward glide: enters from below the stage (+amp), lingers under
-            // the lens at the midpoint, then exits above the stage (-amp). The quadratic
-            // easing slows the line down exactly where the lens magnification peaks so
-            // the sung words stay readable at the center of the glass.
-            double q = 1.0 - 2.0 * progress;
-            double offsetY = stageH * 0.62 * q * Math.Abs(q);
-
-            _fisheyeRiseOffsetY = offsetY;
-            _fisheyeRiseTransform.Y = offsetY;
-
-            // Convex-lens swell: the whole line grows as it crosses the glass and
-            // relaxes back to 1.0 as it leaves through the rim. Scaling the root
-            // (rather than each word) keeps the sticker layout from overlapping.
-            if (_fisheyeLensScale != null)
-            {
-                double half = Math.Max(1.0, stageH * 0.5);
-                double dist = Math.Min(1.0, Math.Abs(offsetY) / half);
-                double lens = 1.0 + 0.38 * (1.0 - dist * dist);
-                _fisheyeLensScale.ScaleX = Math.Min(lens, _stickerLensXCap);
-                _fisheyeLensScale.ScaleY = lens;
-            }
-        }
-
-        private KineticWordElement CreateStickerBlockElement(string text, double fontSize, Color blockColor, Color textColor, bool isHighlighted)
-        {
             var scale = new ScaleTransform(1, 1);
-            var translate = new TranslateTransform(0, 0);
             var skew = new SkewTransform(0, 0);
             var rotate = new RotateTransform(0);
+            var translate = new TranslateTransform(0, 0);
 
             var tg = new TransformGroup();
             tg.Children.Add(scale);
@@ -1289,669 +857,1298 @@ namespace LmenV2.Rendering.Kinetic
             tg.Children.Add(rotate);
             tg.Children.Add(translate);
 
-            var tb = new TextBlock
-            {
-                Text = text.ToUpperInvariant(),
-                FontFamily = new FontFamily("Segoe UI, Inter, Arial Black"),
-                FontWeight = FontWeights.Black,
-                FontSize = fontSize,
-                Foreground = new SolidColorBrush(textColor),
-                TextAlignment = TextAlignment.Center
-            };
+            rowPanel.RenderTransform = tg;
+            rowPanel.RenderTransformOrigin = new Point(0.5, 0.5);
+            rowPanel.Opacity = 0.0;
 
-            var block = new Border
-            {
-                Background = new SolidColorBrush(blockColor),
-                CornerRadius = new CornerRadius(fontSize * 0.08),
-                Padding = new Thickness(fontSize * 0.15, fontSize * 0.02, fontSize * 0.15, fontSize * 0.02),
-                Child = tb,
-                RenderTransform = tg,
-                RenderTransformOrigin = new Point(0.5, 0.5),
-                Margin = new Thickness(fontSize * 0.14, 0, fontSize * 0.14, 0),
-                Effect = DefaultWordShadow,
-                Opacity = 0.42
-            };
+            // Measure once so we can center each row accurately on the stage canvas
+            rowPanel.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+
+            // Subtle organic sticker tilt (±2.1°) for active badge rows, straightening as they roll up
+            uint wordHash = KineticLayout.HashString(text);
+            double tiltDeg = ((int)(wordHash % 11) - 5) * 0.42;
 
             return new KineticWordElement
             {
-                Container = block,
+                Container = rowPanel,
+                BadgeBorder = badge,
                 TextBlock = tb,
+                TextBrush = textBrush,
+                BoxBrush = boxBrush,
+                IconBrush = iconBrush,
+                IconElement = iconElement,
+                MeasuredWidth = Math.Max(10.0, rowPanel.DesiredSize.Width),
+                MeasuredHeight = Math.Max(10.0, rowPanel.DesiredSize.Height),
+                WidthFitRatio = Math.Clamp(widthFitRatio, 0.62, 1.0),
+                BaseTiltDeg = tiltDeg,
                 ScaleTransform = scale,
-                TranslateTransform = translate,
                 SkewTransform = skew,
                 RotateTransform = rotate,
-                ScaleXSpring = KineticSpring.Create(1.0, 190.0, 22.0),
-                ScaleYSpring = KineticSpring.Create(1.0, 190.0, 22.0),
-                TranslateXSpring = KineticSpring.Create(0.0),
-                TranslateYSpring = KineticSpring.Create(0.0),
-                OpacitySpring = KineticSpring.Create(0.42, 180.0, 22.0),
-                TargetOpacity = 0.42,
-                IsHighlighted = isHighlighted,
-                HighlightColor = blockColor,
-                Template = KineticTemplate.Sticker
+                TranslateTransform = translate
             };
         }
 
-        private KineticWordElement CreateStickerGlossElement(string text, double fontSize, Color color, bool isHighlighted)
+        private void UpdateDrumWordAnimations(
+            double scrollHead,
+            double stackDepth,
+            int activeWordIdx,
+            bool hasNextPeek,
+            double dt,
+            double stageW,
+            double stageH)
         {
-            var scale = new ScaleTransform(1, 1);
-            var translate = new TranslateTransform(0, 0);
-            var skew = new SkewTransform(0, 0);
-            var rotate = new RotateTransform(0);
+            // Center shift:
+            // - When only 1 word is sung (stackDepth == 0), rel == 0 sits at visualSlot == 0 (center).
+            // - When 2 words are sung (stackDepth == 1), rel == -1 sits at -0.5 and rel == 0 sits at +0.5.
+            // - When 3+ words are sung (stackDepth == 2), rel == -2 sits at -1 (top), rel == -1 at 0 (middle), rel == 0 at +1 (bottom).
+            double centerRel = -0.5 * Math.Clamp(stackDepth, 0.0, 2.0);
+            double soloFactor = 1.0 - Math.Clamp(stackDepth, 0.0, 1.0);
+            double rowSpacing = _drumBaseFontSize * 1.12;
 
-            var tg = new TransformGroup();
-            tg.Children.Add(scale);
-            tg.Children.Add(skew);
-            tg.Children.Add(rotate);
-            tg.Children.Add(translate);
-
-            var tb = new TextBlock
+            for (int i = 0; i < _activeWordElements.Count; i++)
             {
-                Text = text.ToUpperInvariant(),
-                FontFamily = new FontFamily("Segoe UI, Inter, Arial Black"),
-                FontWeight = FontWeights.Black,
-                FontSize = fontSize,
-                Foreground = CreateGlossBrush(color),
-                RenderTransform = tg,
-                RenderTransformOrigin = new Point(0.5, 0.5),
-                Margin = new Thickness(fontSize * 0.10, 0, fontSize * 0.10, 0),
-                Opacity = 0.42
-            };
+                var elem = _activeWordElements[i];
+                double rel = i - scrollHead;
 
-            var halo = new DropShadowEffect
-            {
-                Color = color,
-                BlurRadius = isHighlighted ? 24.0 : 14.0,
-                ShadowDepth = 0.0,
-                Opacity = isHighlighted ? 0.75 : 0.50,
-                RenderingBias = RenderingBias.Performance
-            };
-            halo.Freeze();
-            tb.Effect = halo;
-
-            return new KineticWordElement
-            {
-                Container = tb,
-                TextBlock = tb,
-                ScaleTransform = scale,
-                TranslateTransform = translate,
-                SkewTransform = skew,
-                RotateTransform = rotate,
-                ScaleXSpring = KineticSpring.Create(1.0, 190.0, 22.0),
-                ScaleYSpring = KineticSpring.Create(1.0, 190.0, 22.0),
-                TranslateXSpring = KineticSpring.Create(0.0),
-                TranslateYSpring = KineticSpring.Create(0.0),
-                OpacitySpring = KineticSpring.Create(0.42, 180.0, 22.0),
-                TargetOpacity = 0.42,
-                IsHighlighted = isHighlighted,
-                HighlightColor = color,
-                Template = KineticTemplate.Sticker
-            };
-        }
-
-        private static LinearGradientBrush CreateGlossBrush(Color baseColor)
-        {
-            var lite = Color.FromRgb(
-                (byte)Math.Min(255, baseColor.R + 140),
-                (byte)Math.Min(255, baseColor.G + 110),
-                (byte)Math.Min(255, baseColor.B + 110));
-            var dark = Color.FromRgb(
-                (byte)(baseColor.R * 0.86),
-                (byte)(baseColor.G * 0.72),
-                (byte)(baseColor.B * 0.72));
-
-            var brush = new LinearGradientBrush
-            {
-                StartPoint = new Point(0.12, 0.0),
-                EndPoint = new Point(0.42, 1.0)
-            };
-            brush.GradientStops.Add(new GradientStop(lite, 0.0));
-            brush.GradientStops.Add(new GradientStop(Color.FromArgb(175, 255, 255, 255), 0.30));
-            brush.GradientStops.Add(new GradientStop(lite, 0.44));
-            brush.GradientStops.Add(new GradientStop(baseColor, 0.60));
-            brush.GradientStops.Add(new GradientStop(dark, 1.0));
-            brush.Freeze();
-            return brush;
-        }
-
-        private FrameworkElement CreateStickerDoodle(int kind, double size, Color color, Func<double> rng)
-        {
-            var brush = new SolidColorBrush(color);
-            if (!brush.IsFrozen) brush.Freeze();
-
-            FrameworkElement el;
-            double stroke = Math.Max(2.0, size * 0.07);
-
-            switch (kind)
-            {
-                case 0:
-                    el = new Path
+                // Hide words outside the visible drum window
+                bool isFutureHidden = (i > activeWordIdx + 1) || (i == activeWordIdx + 1 && !hasNextPeek && rel > 0.65);
+                if (rel < -2.65 || rel > 1.35 || isFutureHidden)
+                {
+                    if (elem.Container.Visibility != Visibility.Collapsed)
                     {
-                        Data = Geometry.Parse("M10,2 L90,2 Q98,2 98,10 L98,50 Q98,58 90,58 L46,58 L28,76 L31,58 L10,58 Q2,58 2,50 L2,10 Q2,2 10,2 Z"),
-                        Fill = brush,
-                        Stretch = Stretch.Uniform,
-                        Width = size,
-                        Height = size * 0.76
-                    };
-                    break;
-                case 1:
-                    {
-                        var grid = new Grid { Width = size, Height = size * 0.66 };
-                        grid.Children.Add(new Path
-                        {
-                            Data = Geometry.Parse("M2,14 C22,-6 44,34 62,12 C74,-2 88,6 96,0"),
-                            Stroke = brush,
-                            StrokeThickness = stroke,
-                            StrokeStartLineCap = PenLineCap.Round,
-                            StrokeEndLineCap = PenLineCap.Round,
-                            Stretch = Stretch.Uniform
-                        });
-                        grid.Children.Add(new Path
-                        {
-                            Data = Geometry.Parse("M2,38 C24,14 46,62 64,36 C76,20 90,26 98,20"),
-                            Stroke = brush,
-                            StrokeThickness = stroke * 0.8,
-                            StrokeStartLineCap = PenLineCap.Round,
-                            StrokeEndLineCap = PenLineCap.Round,
-                            Stretch = Stretch.Uniform
-                        });
-                        el = grid;
-                        break;
+                        elem.Container.Visibility = Visibility.Collapsed;
                     }
-                case 2:
-                    el = new Path
-                    {
-                        Data = Geometry.Parse("M50,0 L58,42 L100,50 L58,58 L50,100 L42,58 L0,50 L42,42 Z"),
-                        Fill = brush,
-                        Stretch = Stretch.Uniform,
-                        Width = size * 0.72,
-                        Height = size * 0.72
-                    };
-                    break;
-                default:
-                    el = new Path
-                    {
-                        Data = Geometry.Parse("M50,2 L50,26 M50,98 L50,74 M2,50 L26,50 M98,50 L74,50 M16,16 L32,32 M84,84 L68,68 M84,16 L68,32 M16,84 L32,68"),
-                        Stroke = brush,
-                        StrokeThickness = stroke,
-                        StrokeStartLineCap = PenLineCap.Round,
-                        StrokeEndLineCap = PenLineCap.Round,
-                        Stretch = Stretch.Uniform,
-                        Width = size * 0.80,
-                        Height = size * 0.80
-                    };
-                    break;
-            }
+                    continue;
+                }
 
-            el.VerticalAlignment = VerticalAlignment.Center;
-            el.Margin = new Thickness(size * 0.18, 0, size * 0.18, 0);
-            el.RenderTransformOrigin = new Point(0.5, 0.5);
-            el.RenderTransform = new RotateTransform((rng() - 0.5) * 30.0);
-            el.Opacity = 0.45;
-            System.Windows.Controls.Panel.SetZIndex(el, 2);
-            return el;
+                if (elem.Container.Visibility != Visibility.Visible)
+                {
+                    elem.Container.Visibility = Visibility.Visible;
+                }
+
+                // Z-order: active badge (rel ~ 0) sits on top of the peeking next word (rel > 0.05)
+                // and on top of departing words; middle giant word sits on top of fading top word.
+                int zIndex = rel > 0.08
+                    ? 30
+                    : (int)Math.Round(200.0 - Math.Abs(rel) * 55.0);
+                System.Windows.Controls.Panel.SetZIndex(elem.Container, zIndex);
+
+                // Compute overall row opacity
+                double opacity;
+                if (rel < -2.0)
+                {
+                    opacity = 1.0 - SmoothStep(-2.0, -2.58, rel);
+                }
+                else if (rel > 0.0)
+                {
+                    // Peeking word directly below/behind the active pink badge stays legible (~0.45-0.82)
+                    opacity = Lerp(0.82, 0.45, SmoothStep(0.05, 1.15, rel));
+                }
+                else
+                {
+                    opacity = 1.0;
+                }
+
+                elem.Container.Opacity = Math.Clamp(opacity, 0.0, 1.0);
+
+                // Compute scale X & Y across the 4 drum zones (tuned for FisheyeEffect center magnification):
+                // rel = -2 (Top small accent) -> rel = -1 (Middle huge accent) -> rel = 0 (Bottom badge) -> rel = +1 (Peek)
+                double scaleX;
+                double scaleY;
+
+                if (rel <= -1.0)
+                {
+                    double t = Math.Clamp((-rel - 1.0), 0.0, 1.5);
+                    scaleX = Lerp(1.18, 0.56, Math.Min(1.0, t));
+                    scaleY = Lerp(1.22, 0.52, Math.Min(1.0, t));
+                    if (t > 1.0)
+                    {
+                        double extra = t - 1.0;
+                        scaleX *= Math.Max(0.35, 1.0 - extra * 0.45);
+                        scaleY *= Math.Max(0.30, 1.0 - extra * 0.55);
+                    }
+                }
+                else if (rel <= 0.0)
+                {
+                    double t = Math.Clamp(-rel, 0.0, 1.0); // 0 at active bottom box, 1 at middle giant text
+                    double activeScaleX = Lerp(0.88, 1.18, soloFactor);
+                    double activeScaleY = Lerp(0.78, 1.12, soloFactor);
+
+                    scaleX = Lerp(activeScaleX, 1.18, SmoothStep(0.0, 1.0, t));
+                    scaleY = Lerp(activeScaleY, 1.22, SmoothStep(0.0, 1.0, t));
+                }
+                else
+                {
+                    double t = Math.Clamp(rel, 0.0, 1.2);
+                    double activeScaleX = Lerp(0.88, 1.18, soloFactor);
+                    double activeScaleY = Lerp(0.78, 1.12, soloFactor);
+
+                    scaleX = Lerp(activeScaleX, 0.50, SmoothStep(0.0, 1.0, t));
+                    scaleY = Lerp(activeScaleY, 0.44, SmoothStep(0.0, 1.0, t));
+                }
+
+                // Cap scaled width so FisheyeEffect center magnification (~1.46x) never clips stage edges
+                double maxScaledWidth = stageW * 0.72;
+                double scaledWidth = elem.MeasuredWidth * scaleX;
+                if (scaledWidth > maxScaledWidth && scaledWidth > 0.0)
+                {
+                    double fit = maxScaledWidth / scaledWidth;
+                    scaleX *= fit;
+                    scaleY *= fit;
+                }
+
+                elem.ScaleTransform.ScaleX = scaleX;
+                elem.ScaleTransform.ScaleY = scaleY;
+
+                // Vertical position on the cylindrical drum
+                double visualSlot = rel - centerRel;
+                double offsetY;
+                if (rel > 0.0)
+                {
+                    // Tuck the peeking word directly behind the bottom edge of the active pink badge
+                    double activeY = (0.0 - centerRel) * rowSpacing;
+                    offsetY = activeY + _drumBaseFontSize * Lerp(0.74, 0.92, soloFactor) * Math.Min(1.10, rel);
+                }
+                else if (rel >= -1.0)
+                {
+                    offsetY = visualSlot * rowSpacing;
+                }
+                else
+                {
+                    // Top slot sits close above the huge middle word
+                    double midY = (-1.0 - centerRel) * rowSpacing;
+                    double topDelta = (-rel - 1.0);
+                    offsetY = midY - rowSpacing * (0.98 * Math.Min(1.0, topDelta) + 0.64 * Math.Max(0.0, topDelta - 1.0));
+                }
+
+                // Subtle organic sticker tilt on active/peeking badge, straightening as it rolls into the center drum
+                elem.SkewTransform.AngleX = 0.0;
+                elem.RotateTransform.Angle = elem.BaseTiltDeg * (1.0 - SmoothStep(0.0, 0.72, -rel));
+
+                // Badge opacity & color transition:
+                // - rel >= 0: solid badge rectangle
+                // - -0.82 < rel < 0: darkens to fade tone and fades to 0 as word becomes giant center text
+                // - rel <= -0.82: completely transparent background (0 opacity)
+                Color boxColor;
+                double boxAlpha;
+                if (rel >= 0.0)
+                {
+                    double peekT = SmoothStep(0.0, 1.0, rel);
+                    boxColor = LerpColor(_drumBadgeColor, _drumBadgePeek, peekT);
+                    boxAlpha = Lerp(1.0, 0.85, peekT);
+                }
+                else if (rel > -0.82)
+                {
+                    double fadeT = SmoothStep(0.0, 0.82, -rel);
+                    boxColor = LerpColor(_drumBadgeColor, _drumBadgeFade, fadeT);
+                    boxAlpha = 1.0 - fadeT;
+                }
+                else
+                {
+                    boxColor = _drumBadgeFade;
+                    boxAlpha = 0.0;
+                }
+
+                if (elem.BoxBrush != null)
+                {
+                    elem.BoxBrush.Color = Color.FromArgb(
+                        (byte)Math.Clamp(Math.Round(boxAlpha * 255.0), 0, 255),
+                        boxColor.R,
+                        boxColor.G,
+                        boxColor.B);
+                }
+
+                // Text color transition:
+                // - Inside badge (rel >= -0.15): pure White
+                // - Transitioning out of badge (-0.15 > rel > -0.75): White -> warm Cream -> Center Color
+                // - Middle & Top slots (-0.75 >= rel >= -2.0): vibrant Center Color
+                // - Exiting top (rel < -2.0): deepens to muted top color
+                Color textColor;
+                if (rel >= -0.15)
+                {
+                    textColor = Colors.White;
+                }
+                else if (rel >= -0.45)
+                {
+                    double t = SmoothStep(-0.15, -0.45, rel);
+                    textColor = LerpColor(Colors.White, _drumCreamColor, t);
+                }
+                else if (rel >= -0.78)
+                {
+                    double t = SmoothStep(-0.45, -0.78, rel);
+                    textColor = LerpColor(_drumCreamColor, _drumCenterColor, t);
+                }
+                else if (rel >= -1.95)
+                {
+                    textColor = _drumCenterColor;
+                }
+                else
+                {
+                    double t = SmoothStep(-1.95, -2.55, rel);
+                    textColor = LerpColor(_drumCenterColor, _drumTopColor, t);
+                }
+
+                if (elem.TextBrush != null)
+                {
+                    elem.TextBrush.Color = textColor;
+                }
+
+                // Tint paired monochrome vector icon (badge icon tint when near bottom/top accent, center color when fading out)
+                if (elem.IconBrush != null)
+                {
+                    Color iconColor = rel > -1.35
+                        ? _drumBadgeIcon
+                        : LerpColor(_drumBadgeIcon, _drumCenterColor, SmoothStep(-1.35, -2.1, rel));
+                    elem.IconBrush.Color = iconColor;
+                }
+
+                // Center element on stage canvas and apply drum vertical offset.
+                // Nudge the whole drum up 6% so the bottom-anchored control bar
+                // (track pill + lyrics tools + Close) never overlaps the words.
+                double left = (stageW - elem.MeasuredWidth) * 0.5;
+                double top = (stageH - elem.MeasuredHeight) * 0.5 - stageH * 0.06 + offsetY;
+                Canvas.SetLeft(elem.Container, left);
+                Canvas.SetTop(elem.Container, top);
+            }
         }
 
         #endregion
 
-        #region Word Elements & Springs
+        #region Monochrome Vector Icon Factory
+
+        private static FrameworkElement? TryCreateWordIcon(
+            string rawWord,
+            double fontSize,
+            Color iconColor,
+            out bool placeOnLeft,
+            out SolidColorBrush? iconBrush)
+        {
+            placeOnLeft = false;
+            iconBrush = null;
+
+            if (string.IsNullOrWhiteSpace(rawWord)) return null;
+
+            // Bundled rows can contain two words. Try each token so a known word
+            // (e.g. "love") still gets its sticker icon inside a pair.
+            string[] tokens = rawWord.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
+            if (tokens.Length > 1)
+            {
+                foreach (var token in tokens)
+                {
+                    var match = TryCreateWordIcon(token, fontSize, iconColor, out bool tokenOnLeft, out SolidColorBrush? tokenBrush);
+                    if (match != null)
+                    {
+                        placeOnLeft = tokenOnLeft;
+                        iconBrush = tokenBrush;
+                        return match;
+                    }
+                }
+                return null;
+            }
+
+            string clean = rawWord.Trim().ToLowerInvariant().Trim('\'', '"', ',', '.', '!', '?');
+            if (string.IsNullOrEmpty(clean)) return null;
+
+            string? pathData = null;
+            bool isStrokeOnly = false;
+            double aspectW = 1.0;
+            double aspectH = 1.0;
+
+            switch (clean)
+            {
+                // Person silhouette ("You", "you")
+                case "you":
+                case "somebody":
+                case "someone":
+                    placeOnLeft = false;
+                    aspectW = 1.05;
+                    aspectH = 0.88;
+                    pathData = "M50,10 A16,16 0 1,1 49.9,10 Z M14,84 C14,58 32,48 50,48 C68,48 86,58 86,84 C86,89 82,92 76,92 L24,92 C18,92 14,89 14,84 Z";
+                    break;
+
+                // Speech bubble ("tell", "Telling", "say", "said", "talk", "talking")
+                case "tell":
+                case "telling":
+                case "talk":
+                case "talking":
+                case "say":
+                case "said":
+                    placeOnLeft = clean == "telling";
+                    aspectW = 1.12;
+                    aspectH = 0.90;
+                    pathData = "M14,10 L86,10 Q96,10 96,22 L96,60 Q96,72 86,72 L44,72 L24,90 L28,72 L14,72 Q4,72 4,60 L4,22 Q4,10 14,10 Z";
+                    break;
+
+                // Basketball ("ballin", "ball", "swish")
+                case "ballin":
+                case "ballin'":
+                case "ball":
+                    placeOnLeft = false;
+                    aspectW = 0.95;
+                    aspectH = 0.95;
+                    pathData = "M50,4 A46,46 0 1,0 50,96 A46,46 0 1,0 50,4 Z M12,34 Q50,46 88,34 M12,66 Q50,54 88,66 M50,4 L50,96 M24,12 Q46,50 24,88 M76,12 Q54,50 76,88";
+                    isStrokeOnly = true;
+                    break;
+
+                // Eye ("see", "look", "watch", "eyes")
+                case "see":
+                case "look":
+                case "watch":
+                case "eyes":
+                    placeOnLeft = false;
+                    aspectW = 1.25;
+                    aspectH = 0.82;
+                    pathData = "M4,50 C20,18 40,10 50,10 C60,10 80,18 96,50 C80,82 60,90 50,90 C40,90 20,82 4,50 Z M50,26 A24,24 0 1,0 50,74 A24,24 0 1,0 50,26 Z M50,38 A12,12 0 1,1 49.9,38 Z";
+                    break;
+
+                // Car ("cars", "car", "drive", "riding", "whip")
+                case "cars":
+                case "car":
+                case "drive":
+                case "whip":
+                    placeOnLeft = true;
+                    aspectW = 1.15;
+                    aspectH = 0.85;
+                    pathData = "M22,20 L78,20 L90,46 L96,52 L96,78 L84,78 L84,88 L70,88 L70,78 L30,78 L30,88 L16,88 L16,78 L4,78 L4,52 L10,46 Z M26,28 L18,46 L82,46 L74,28 Z M22,58 A7,7 0 1,0 22,72 A7,7 0 1,0 22,58 Z M78,58 A7,7 0 1,0 78,72 A7,7 0 1,0 78,58 Z";
+                    break;
+
+                // Play / Start triangle ("start", "play", "begin")
+                case "start":
+                case "play":
+                case "begin":
+                    placeOnLeft = true;
+                    aspectW = 0.82;
+                    aspectH = 0.82;
+                    pathData = "M18,12 Q12,8 12,16 L12,84 Q12,92 18,88 L86,54 Q92,50 86,46 Z";
+                    break;
+
+                // Running figure with speed lines ("push", "run", "running", "go", "fast")
+                case "push":
+                case "run":
+                case "running":
+                case "fast":
+                    placeOnLeft = false;
+                    aspectW = 1.18;
+                    aspectH = 0.92;
+                    pathData = "M68,12 A9,9 0 1,1 67.9,12 Z M42,34 L62,28 L76,42 L88,36 L92,44 L74,52 L64,42 L56,56 L74,68 L70,90 L60,88 L64,72 L48,62 L36,84 L26,78 L42,52 L48,38 L36,44 L32,36 Z M4,34 L24,34 L24,40 L4,40 Z M8,52 L26,52 L26,58 L8,58 Z M2,70 L20,70 L20,76 L2,76 Z";
+                    break;
+
+                // Dice ("chances", "chance", "dice", "luck", "bet")
+                case "chances":
+                case "chance":
+                case "dice":
+                case "luck":
+                    placeOnLeft = true;
+                    aspectW = 1.05;
+                    aspectH = 0.92;
+                    pathData = "M18,18 L72,10 Q80,9 82,17 L90,70 Q91,78 83,80 L29,88 Q21,89 19,81 L11,28 Q10,20 18,18 Z M32,28 A5,5 0 1,0 32,38 A5,5 0 1,0 32,28 Z M64,24 A5,5 0 1,0 64,34 A5,5 0 1,0 64,24 Z M50,44 A5,5 0 1,0 50,54 A5,5 0 1,0 50,44 Z M36,64 A5,5 0 1,0 36,74 A5,5 0 1,0 36,64 Z M68,58 A5,5 0 1,0 68,68 A5,5 0 1,0 68,58 Z";
+                    break;
+
+                // Wind gust swirls ("blew", "blow", "wind", "air", "breeze")
+                case "blew":
+                case "blow":
+                case "wind":
+                case "air":
+                    placeOnLeft = true;
+                    aspectW = 1.10;
+                    aspectH = 0.85;
+                    pathData = "M6,34 L72,34 C82,34 88,26 88,18 C88,10 80,6 72,10 C66,13 66,20 70,22 M4,52 L84,52 C92,52 96,58 96,66 C96,74 88,80 80,76 M14,70 L62,70 C70,70 74,76 72,84 C70,90 62,92 56,88";
+                    isStrokeOnly = true;
+                    break;
+
+                // Heart ("love", "heart")
+                case "love":
+                case "heart":
+                    placeOnLeft = false;
+                    aspectW = 1.0;
+                    aspectH = 0.90;
+                    pathData = "M50,88 C50,88 10,62 10,32 C10,16 22,6 35,6 C43,6 48,11 50,16 C52,11 57,6 65,6 C78,6 90,16 90,32 C90,62 50,88 50,88 Z";
+                    break;
+
+                // Fire ("fire", "lit", "burn", "hot")
+                case "fire":
+                case "lit":
+                case "burn":
+                case "hot":
+                    placeOnLeft = false;
+                    aspectW = 0.88;
+                    aspectH = 1.0;
+                    pathData = "M52,4 C56,24 40,34 44,50 C46,42 56,36 58,26 C76,42 86,58 82,76 C78,90 64,96 48,96 C30,96 16,84 16,66 C16,44 36,28 52,4 Z";
+                    break;
+            }
+
+            iconBrush = new SolidColorBrush(iconColor);
+            double iconSize = fontSize * 0.80;
+
+            if (pathData != null)
+            {
+                var path = new Path
+                {
+                    Data = Geometry.Parse(pathData),
+                    Stretch = Stretch.Uniform,
+                    Width = iconSize * aspectW,
+                    Height = iconSize * aspectH,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Margin = placeOnLeft
+                        ? new Thickness(0, 0, fontSize * 0.14, 0)
+                        : new Thickness(fontSize * 0.14, 0, 0, 0)
+                };
+
+                if (isStrokeOnly)
+                {
+                    path.Stroke = iconBrush;
+                    path.StrokeThickness = Math.Max(3.5, fontSize * 0.065);
+                    path.StrokeStartLineCap = PenLineCap.Round;
+                    path.StrokeEndLineCap = PenLineCap.Round;
+                }
+                else
+                {
+                    path.Fill = iconBrush;
+                }
+
+                return path;
+            }
+
+            return null;
+        }
+
+        #endregion
+
+        #region Expressive Album-Themed Phrase Stage (Video Style)
+
+        private void BuildPhraseScenes(TrackLyrics lyrics)
+        {
+            _phraseScenes.Clear();
+            var lines = lyrics.Lines;
+            if (lines == null || lines.Count == 0) return;
+
+            for (int i = 0; i < lines.Count; i++)
+            {
+                var line = lines[i];
+                if (line.IsGap || string.IsNullOrWhiteSpace(line.Text)) continue;
+
+                TimeSpan effectiveEnd = line.EndTime;
+                if (effectiveEnd <= line.StartTime)
+                {
+                    effectiveEnd = (i + 1 < lines.Count)
+                        ? lines[i + 1].StartTime
+                        : line.StartTime + TimeSpan.FromSeconds(4.0);
+                    if (effectiveEnd <= line.StartTime)
+                    {
+                        effectiveEnd = line.StartTime + TimeSpan.FromSeconds(3.0);
+                    }
+                }
+
+                var rawWords = (line.Words != null && line.Words.Count > 0)
+                    ? line.Words
+                    : CreateFallbackWords(line.Text, line.StartTime, line.EndTime);
+                if (rawWords == null || rawWords.Count == 0) continue;
+
+                bool hasRealWordSync = lyrics.HasWordSync &&
+                    !(rawWords.Count == 1
+                        ? (rawWords[0].StartTime == TimeSpan.Zero && line.StartTime > TimeSpan.FromSeconds(0.4))
+                        : (rawWords[^1].StartTime <= rawWords[0].StartTime ||
+                           (rawWords[0].StartTime == TimeSpan.Zero && line.StartTime > TimeSpan.FromSeconds(0.4))));
+
+                var normalized = NormalizeWordTimings(rawWords, line.StartTime, effectiveEnd, !hasRealWordSync);
+                var merged = MergeSplitSyllables(normalized);
+                if (merged.Count == 0) continue;
+
+                var chunks = SplitIntoSubChunks(merged, line.StartTime, effectiveEnd);
+                foreach (var (chunkStart, chunkEnd, chunkWords) in chunks)
+                {
+                    _phraseScenes.Add(new PhraseScene
+                    {
+                        StartTime = chunkStart,
+                        EndTime = chunkEnd,
+                        Words = chunkWords,
+                        HasWordSync = hasRealWordSync,
+                        SourceLineIndex = i
+                    });
+                }
+            }
+        }
+
+        private static List<LyricWord> NormalizeWordTimings(
+            IReadOnlyList<LyricWord> rawWords,
+            TimeSpan lineStart,
+            TimeSpan lineEnd,
+            bool synthesize)
+        {
+            var list = new List<LyricWord>(rawWords.Count);
+            if (synthesize)
+            {
+                double totalSec = Math.Max(0.75, (lineEnd - lineStart).TotalSeconds);
+                double totalWeight = 0.0;
+                var weights = new double[rawWords.Count];
+                for (int i = 0; i < rawWords.Count; i++)
+                {
+                    string cw = CleanPhraseWordText(rawWords[i].Text);
+                    weights[i] = Math.Max(2.0, cw.Length + 1.5);
+                    totalWeight += weights[i];
+                }
+
+                double acc = 0.0;
+                for (int i = 0; i < rawWords.Count; i++)
+                {
+                    string cw = CleanPhraseWordText(rawWords[i].Text);
+                    if (string.IsNullOrWhiteSpace(cw)) continue;
+                    double f0 = acc / Math.Max(1.0, totalWeight);
+                    acc += weights[i];
+                    double f1 = acc / Math.Max(1.0, totalWeight);
+
+                    list.Add(new LyricWord
+                    {
+                        Index = list.Count,
+                        Text = cw,
+                        StartTime = lineStart + TimeSpan.FromSeconds(totalSec * f0),
+                        EndTime = lineStart + TimeSpan.FromSeconds(totalSec * f1)
+                    });
+                }
+            }
+            else
+            {
+                for (int i = 0; i < rawWords.Count; i++)
+                {
+                    string cw = CleanPhraseWordText(rawWords[i].Text);
+                    if (string.IsNullOrWhiteSpace(cw)) continue;
+                    list.Add(new LyricWord
+                    {
+                        Index = list.Count,
+                        Text = cw,
+                        StartTime = rawWords[i].StartTime,
+                        EndTime = rawWords[i].EndTime > rawWords[i].StartTime
+                            ? rawWords[i].EndTime
+                            : rawWords[i].StartTime + TimeSpan.FromSeconds(0.35)
+                    });
+                }
+            }
+            return list;
+        }
+
+        // Pure suffix fragments (never precede as a separate word unless broken from a stem)
+        private static readonly HashSet<string> TrueSuffixNonWords = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "ly", "ing", "tion", "sion", "cious", "tial", "ment", "ness", "less", "able", "ible",
+            "gize", "gizes", "tween", "ery", "tery", "apolo", "toge", "ther"
+        };
+
+        private static readonly HashSet<string> SplitCompoundWords = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "apolo", // intermediate join for "apol" + "o" -> "apolo" + "gize"
+            "lonely", "only", "baby", "apologize", "apologizes", "wanna", "gonna", "gotta", "kinda", "sorta",
+            "something", "someone", "somebody", "somehow", "somewhere", "sometimes",
+            "nothing", "nobody", "nowhere",
+            "everything", "everyone", "everybody", "everywhere", "everyday",
+            "anything", "anyone", "anybody", "anywhere", "anyway",
+            "between", "because", "before", "behind", "believe", "belong", "begin", "beside", "besides", "beyond", "become",
+            "tonight", "today", "tomorrow", "together", "forever", "forget", "forgive", "without", "within",
+            "myself", "yourself", "himself", "herself", "itself", "ourselves", "themselves",
+            "away", "alone", "around", "again", "about", "alive", "almost", "already", "always", "until", "over", "under", "after",
+            "inside", "outside", "into", "onto", "maybe", "calling", "falling", "waiting", "feeling", "thinking", "looking",
+            "running", "coming", "going", "making", "taking", "giving", "trying", "crying", "dying", "lying", "flying"
+        };
+
+        private static List<LyricWord> MergeSplitSyllables(List<LyricWord> words)
+        {
+            if (words.Count <= 1) return words;
+
+            var current = new List<LyricWord>(words.Count);
+            foreach (var w in words)
+            {
+                current.Add(new LyricWord
+                {
+                    Index = w.Index,
+                    Text = w.Text,
+                    StartTime = w.StartTime,
+                    EndTime = w.EndTime
+                });
+            }
+
+            // Up to 2 merge passes handles 3-syllable splits like "apol" + "o" + "gize" -> "apolo" + "gize" -> "apologize"
+            for (int pass = 0; pass < 2; pass++)
+            {
+                var next = new List<LyricWord>(current.Count);
+                bool mergedAny = false;
+                int i = 0;
+                while (i < current.Count)
+                {
+                    if (i + 1 < current.Count && ShouldMergeTokens(current[i].Text, current[i + 1].Text))
+                    {
+                        var a = current[i];
+                        var b = current[i + 1];
+                        next.Add(new LyricWord
+                        {
+                            Index = next.Count,
+                            Text = a.Text + b.Text,
+                            StartTime = a.StartTime,
+                            EndTime = b.EndTime > a.StartTime ? b.EndTime : a.EndTime
+                        });
+                        mergedAny = true;
+                        i += 2;
+                    }
+                    else
+                    {
+                        var cur = current[i];
+                        cur.Index = next.Count;
+                        next.Add(cur);
+                        i++;
+                    }
+                }
+                current = next;
+                if (!mergedAny) break;
+            }
+
+            return current;
+        }
+
+        private static bool ShouldMergeTokens(string aRaw, string bRaw)
+        {
+            if (string.IsNullOrEmpty(aRaw) || string.IsNullOrEmpty(bRaw)) return false;
+
+            // Never merge across sentence/phrase punctuation attached to the first token (e.g. "night," + "baby")
+            char lastCharA = aRaw[^1];
+            if (lastCharA is ',' or '.' or '!' or '?' or ';' or ':') return false;
+
+            string aCore = aRaw.Trim('\'', '(', ')');
+            string bCore = bRaw.Trim(',', '.', '!', '?', ';', ':', '\'', '(', ')');
+            if (aCore.Length < 2 || bCore.Length == 0) return false;
+
+            // Only merge ASCII letter runs cleanly
+            if (!IsAsciiLetters(aCore) || !IsAsciiLetters(bCore)) return false;
+
+            string combined = aCore + bCore;
+            if (SplitCompoundWords.Contains(combined)) return true;
+
+            // Definite broken suffix fragments (e.g. "lone"+"ly", "apolo"+"gize", "be"+"tween", "ev"+"ery")
+            if (TrueSuffixNonWords.Contains(bCore)) return true;
+            if (string.Equals(aCore, "apol", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(aCore, "apolo", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+
+            return false;
+        }
+
+        private static bool IsAsciiLetters(string s)
+        {
+            for (int i = 0; i < s.Length; i++)
+            {
+                char c = s[i];
+                if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '\'')) return false;
+            }
+            return true;
+        }
+
+        private static List<(TimeSpan Start, TimeSpan End, List<LyricWord> Words)> SplitIntoSubChunks(
+            List<LyricWord> words,
+            TimeSpan lineStart,
+            TimeSpan lineEnd)
+        {
+            var chunks = new List<(TimeSpan, TimeSpan, List<LyricWord>)>();
+            if (words.Count <= 5)
+            {
+                chunks.Add((lineStart, lineEnd, words));
+                return chunks;
+            }
+
+            int idx = 0;
+            while (idx < words.Count)
+            {
+                int remaining = words.Count - idx;
+                if (remaining <= 5)
+                {
+                    var tail = words.GetRange(idx, remaining);
+                    TimeSpan st = idx == 0 ? lineStart : tail[0].StartTime;
+                    chunks.Add((st, lineEnd, tail));
+                    break;
+                }
+
+                // Target 3-4 words (5 only if punctuation lands right there); never leave a 1-word orphan
+                int take = Math.Min(4, remaining - 2);
+                take = Math.Max(2, take);
+
+                // Prefer breaking right after a comma / question / exclamation inside [idx+1 .. idx+4]
+                for (int k = 1; k < Math.Min(5, remaining - 1); k++)
+                {
+                    string wt = words[idx + k].Text;
+                    if (wt.EndsWith(",") || wt.EndsWith("?") || wt.EndsWith("!"))
+                    {
+                        take = k + 1;
+                        break;
+                    }
+                }
+
+                var sub = words.GetRange(idx, take);
+                TimeSpan cStart = idx == 0 ? lineStart : sub[0].StartTime;
+                TimeSpan cEnd = words[idx + take].StartTime;
+                if (cEnd <= cStart) cEnd = sub[^1].EndTime;
+                if (cEnd <= cStart) cEnd = cStart + TimeSpan.FromSeconds(0.5);
+
+                chunks.Add((cStart, cEnd, sub));
+                idx += take;
+            }
+
+            return chunks;
+        }
+
+        private void BuildPhraseLine(PhraseScene scene, int sceneIndex, bool isSequential, double stageW, double stageH)
+        {
+            _activeWordElements.Clear();
+            _phraseWordAnims.Clear();
+            _activeLineWords.Clear();
+            _cameraCanvas.Children.Clear();
+            ApplyActiveCanvasEffect();
+
+            var cleaned = scene.Words;
+            if (cleaned == null || cleaned.Count == 0) return;
+
+            _activeLineWords.AddRange(cleaned);
+            _currentSceneWordSynced = scene.HasWordSync;
+
+            string combinedText = string.Join(" ", cleaned.Select(w => w.Text));
+            uint lineSeed = _songSeed ^ KineticLayout.HashString(combinedText) ^ (uint)(sceneIndex * 2654435761u);
+            _phraseStyleIndex = _activeTemplateChoice switch
+            {
+                KineticTemplate.Stack => 2,
+                KineticTemplate.Slide => 1,
+                KineticTemplate.Zoom => 0,
+                KineticTemplate.Sticker => 0,
+                _ => (int)(lineSeed % 3)
+            };
+
+            var roles = ClassifyPhraseRoles(cleaned, lineSeed);
+            var rows = GroupPhraseRows(cleaned, roles);
+
+            double baseFont = Math.Clamp(Math.Min(stageH * 0.115, stageW * 0.082), 34.0, 96.0);
+            if (cleaned.Count <= 3) baseFont *= 1.10;
+
+            var rowPanels = new List<(StackPanel Panel, double Width, double Height, double TiltDeg, double OffsetX)>(rows.Count);
+            double maxRowW = 0.0;
+            double totalH = 0.0;
+            double rowGap = baseFont * 0.06;
+
+            for (int r = 0; r < rows.Count; r++)
+            {
+                var rowIndices = rows[r];
+                var rowStack = new StackPanel
+                {
+                    Orientation = Orientation.Horizontal,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+
+                bool rowHasHero = rowIndices.Any(idx => roles[idx] == PhraseRole.Hero);
+                bool isTopCurvedRow = (r == 0 && !rowHasHero && rowIndices.Count >= 2);
+
+                for (int k = 0; k < rowIndices.Count; k++)
+                {
+                    int wIdx = rowIndices[k];
+                    var lw = cleaned[wIdx];
+                    PhraseRole role = roles[wIdx];
+
+                    string styledText = FormatExpressiveWordText(lw.Text, role, wIdx, lineSeed);
+                    double roleScale = role switch
+                    {
+                        PhraseRole.Hero => rowIndices.Count == 1 ? 1.24 : 1.12,
+                        PhraseRole.Callout => 0.68,
+                        _ => 0.56
+                    };
+                    double fontSize = baseFont * roleScale;
+
+                    double approxEm = Math.Max(1.6, KineticLayout.VisualLength(styledText));
+                    double maxWordFont = (stageW * 0.72) / (approxEm * 0.62);
+                    fontSize = Math.Min(fontSize, maxWordFont);
+
+                    Color wordColor = role switch
+                    {
+                        PhraseRole.Hero => _phrasePrimaryAccent,
+                        PhraseRole.Callout => _phraseSecondaryAccent,
+                        _ => _phraseInkColor
+                    };
+
+                    var textBrush = new SolidColorBrush(wordColor);
+
+                    var tb = new TextBlock
+                    {
+                        Text = styledText,
+                        FontFamily = new FontFamily("Segoe UI, Arial Rounded MT Bold, Helvetica Neue, Arial"),
+                        FontWeight = role switch
+                        {
+                            PhraseRole.Hero => FontWeights.Black,
+                            PhraseRole.Callout => FontWeights.Bold,
+                            _ => FontWeights.SemiBold
+                        },
+                        FontSize = fontSize,
+                        Foreground = textBrush,
+                        VerticalAlignment = VerticalAlignment.Center,
+                        Margin = new Thickness(
+                            fontSize * 0.11,
+                            -fontSize * 0.08,
+                            fontSize * 0.14,
+                            -fontSize * 0.05)
+                    };
+
+                    // Subtle organic curve arc along top connector rows (like "Saw your" / "is this" in video)
+                    double wordBaseTilt = 0.0;
+                    double wordArcY = 0.0;
+                    if (isTopCurvedRow)
+                    {
+                        double tNorm = rowIndices.Count <= 1 ? 0.0 : (k / (double)(rowIndices.Count - 1)) * 2.0 - 1.0; // -1..+1
+                        wordBaseTilt = tNorm * 4.0;
+                        wordArcY = (tNorm * tNorm - 0.5) * 8.0; // gentle arch peak in the middle
+                    }
+                    else if (role == PhraseRole.Hero && _phraseStyleIndex == 1)
+                    {
+                        wordBaseTilt = ((lineSeed & 1) == 0) ? -1.4 : 1.4;
+                    }
+
+                    var wScale = new ScaleTransform(0.64, 0.64);
+                    var wRotate = new RotateTransform(wordBaseTilt);
+                    var wTrans = new TranslateTransform(0, 14 + wordArcY);
+                    var wGroup = new TransformGroup();
+                    wGroup.Children.Add(wScale);
+                    wGroup.Children.Add(wRotate);
+                    wGroup.Children.Add(wTrans);
+                    tb.RenderTransform = wGroup;
+                    tb.RenderTransformOrigin = new Point(0.5, 0.5);
+
+                    // Words start hidden/pop-ready except word 0 unless immediately in range
+                    tb.Opacity = wIdx == 0 ? 1.0 : 0.0;
+
+                    rowStack.Children.Add(tb);
+
+                    _phraseWordAnims.Add(new PhraseWordAnim
+                    {
+                        Element = tb,
+                        TextBrush = textBrush,
+                        BadgeBrush = null,
+                        Role = role,
+                        IsBadge = false,
+                        WordIndex = wIdx,
+                        BaseArcY = wordArcY,
+                        StartTime = lw.StartTime,
+                        ScaleTransform = wScale,
+                        TranslateTransform = wTrans,
+                        PopSpring = KineticSpring.Create(wIdx == 0 ? 0.72 : 0.60, 410.0, 19.0)
+                    });
+                }
+
+                rowStack.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+                double rw = Math.Max(10.0, rowStack.DesiredSize.Width);
+                double rh = Math.Max(10.0, rowStack.DesiredSize.Height);
+
+                // Smooth cohesive row framing — avoid harsh zigzag angles
+                double tiltDeg = _phraseStyleIndex switch
+                {
+                    0 => 0.0,
+                    1 => r == 0 ? (((lineSeed & 1) == 0) ? -2.2 : 2.2) : 0.0,
+                    _ => r == rows.Count - 1 ? 0.0 : (((lineSeed & 2) == 0) ? -1.8 : 1.8)
+                };
+
+                double offsetX = _phraseStyleIndex == 1 && r == 0
+                    ? (((lineSeed & 4) == 0) ? -16.0 : 16.0)
+                    : 0.0;
+
+                rowPanels.Add((rowStack, rw, rh, tiltDeg, offsetX));
+                maxRowW = Math.Max(maxRowW, rw + Math.Abs(offsetX) * 2.0);
+                totalH += rh + (r > 0 ? rowGap : 0.0);
+            }
+
+            double fitScale = Math.Min(1.0, Math.Min(
+                (stageW * 0.80) / Math.Max(1.0, maxRowW),
+                (stageH * 0.66) / Math.Max(1.0, totalH)));
+
+            double curY = (stageH - totalH * fitScale) * 0.5 - stageH * 0.06;
+            for (int r = 0; r < rowPanels.Count; r++)
+            {
+                var (panel, rw, rh, tiltDeg, offsetX) = rowPanels[r];
+                var rtg = new TransformGroup();
+                rtg.Children.Add(new ScaleTransform(fitScale, fitScale));
+                rtg.Children.Add(new RotateTransform(tiltDeg));
+                panel.RenderTransform = rtg;
+                panel.RenderTransformOrigin = new Point(0.5, 0.5);
+
+                double left = (stageW - rw) * 0.5 + offsetX * fitScale;
+                double top = curY + (rh * (fitScale - 1.0)) * 0.5;
+                Canvas.SetLeft(panel, left);
+                Canvas.SetTop(panel, top);
+                _cameraCanvas.Children.Add(panel);
+
+                curY += (rh + rowGap) * fitScale;
+            }
+
+            // High-energy whip transition matching reference video directional blur cuts
+            if (isSequential)
+            {
+                int whipMode = (int)(lineSeed % 3);
+                if (whipMode == 0)
+                {
+                    _whipXSpring = KineticSpring.Create(((sceneIndex % 2) == 0 ? 310.0 : -310.0), 290.0, 22.0);
+                    _whipScaleSpring = KineticSpring.Create(0.95, 280.0, 22.0);
+                    _whipRotSpring = KineticSpring.Create(((sceneIndex % 2) == 0 ? -2.4 : 2.4), 270.0, 22.0);
+                }
+                else if (whipMode == 1)
+                {
+                    _whipXSpring = KineticSpring.Create(((sceneIndex % 2) == 0 ? -220.0 : 220.0), 290.0, 22.0);
+                    _whipScaleSpring = KineticSpring.Create(1.26, 290.0, 22.0);
+                    _whipRotSpring = KineticSpring.Create(((sceneIndex % 2) == 0 ? 2.0 : -2.0), 270.0, 22.0);
+                }
+                else
+                {
+                    _whipXSpring = KineticSpring.Create(((sceneIndex % 2) == 0 ? 260.0 : -260.0), 290.0, 22.0);
+                    _whipScaleSpring = KineticSpring.Create(1.12, 280.0, 22.0);
+                    _whipRotSpring = KineticSpring.Create(0.0, 270.0, 22.0);
+                }
+            }
+            else
+            {
+                _whipXSpring = KineticSpring.Create(0.0, 300.0, 23.0);
+                _whipScaleSpring = KineticSpring.Create(0.86, 300.0, 22.0);
+                _whipRotSpring = KineticSpring.Create(0.0, 270.0, 22.0);
+            }
+            _whipXSpring.Target = 0.0;
+            _whipScaleSpring.Target = 1.0;
+            _whipRotSpring.Target = 0.0;
+        }
+
+        private void UpdatePhraseAnimations(TimeSpan position, double dt, double stageW, double stageH, bool holdAtEnd)
+        {
+            // Subtle continuous cinematic zoom drift so held phrases still feel alive
+            double zoomCreep = 1.0 + Math.Clamp(_lineElapsed * 0.018, 0.0, 0.055);
+            _whipXSpring.Target = 0.0;
+            _whipScaleSpring.Target = zoomCreep;
+            _whipRotSpring.Target = Math.Sin(_ambientTime * 0.85) * 0.6;
+            _whipXSpring.Update(dt);
+            _whipScaleSpring.Update(dt);
+            _whipRotSpring.Update(dt);
+
+            _cameraTranslateTransform.X = _whipXSpring.Value + Math.Cos(_ambientTime * 0.7) * 1.8;
+            _cameraTranslateTransform.Y = Math.Sin(_ambientTime * 0.95) * 2.2;
+            _cameraScaleTransform.ScaleX = _whipScaleSpring.Value;
+            _cameraScaleTransform.ScaleY = _whipScaleSpring.Value;
+            _cameraRotateTransform.Angle = _whipRotSpring.Value;
+
+            // Directional horizontal motion-blur smear during whip velocity (0 at rest for sharp text)
+            if (_directionalBlurEffect != null)
+            {
+                double uvStreak = Math.Clamp(
+                    Math.Abs(_whipXSpring.Velocity) * 0.000042 + Math.Abs(_whipScaleSpring.Velocity) * 0.012,
+                    0.0,
+                    0.068);
+                _directionalBlurEffect.BlurAmount = uvStreak < 0.0012 ? 0.0 : uvStreak;
+                _directionalBlurEffect.Angle = 0.0;
+            }
+
+            for (int i = 0; i < _phraseWordAnims.Count; i++)
+            {
+                var pw = _phraseWordAnims[i];
+                bool isReached;
+                if (holdAtEnd || pw.WordIndex == 0)
+                {
+                    isReached = true;
+                }
+                else if (_currentSceneWordSynced)
+                {
+                    isReached = (position - pw.StartTime).TotalSeconds >= -0.05;
+                }
+                else
+                {
+                    isReached = _lineElapsed >= pw.WordIndex * 0.11;
+                }
+
+                if (isReached)
+                {
+                    pw.PopSpring.Target = 1.0;
+                    pw.PopSpring.Update(dt);
+
+                    double sc = Math.Clamp(pw.PopSpring.Value, 0.55, 1.22);
+                    pw.ScaleTransform.ScaleX = sc;
+                    pw.ScaleTransform.ScaleY = sc;
+                    pw.TranslateTransform.Y = Lerp(pw.TranslateTransform.Y, pw.BaseArcY, Math.Clamp(dt * 20.0, 0.20, 1.0));
+                    pw.Element.Opacity = Lerp(pw.Element.Opacity, 1.0, Math.Clamp(dt * 24.0, 0.25, 1.0));
+                }
+                else
+                {
+                    pw.Element.Opacity = 0.0;
+                    pw.ScaleTransform.ScaleX = 0.62;
+                    pw.ScaleTransform.ScaleY = 0.62;
+                    pw.TranslateTransform.Y = 14.0 + pw.BaseArcY;
+                }
+            }
+        }
+
+        private static string CleanPhraseWordText(string text)
+        {
+            if (string.IsNullOrWhiteSpace(text)) return "";
+            return text.Trim().Trim('"', '“', '”');
+        }
+
+        private static List<PhraseRole> ClassifyPhraseRoles(List<LyricWord> words, uint seed)
+        {
+            var roles = new List<PhraseRole>(words.Count);
+            for (int i = 0; i < words.Count; i++) roles.Add(PhraseRole.Ink);
+
+            if (words.Count == 0) return roles;
+            if (words.Count == 1)
+            {
+                roles[0] = PhraseRole.Hero;
+                return roles;
+            }
+
+            // Pick 1 clear Hero anchor word (longest content word or punctuated end word)
+            int heroIdx = -1;
+            double bestHeroScore = -1.0;
+            for (int i = 0; i < words.Count; i++)
+            {
+                string raw = words[i].Text;
+                string core = raw.Trim(',', '.', '!', '?', ';', ':', '\'', '(', ')').ToLowerInvariant();
+                if (string.IsNullOrEmpty(core)) continue;
+
+                double score = core.Length;
+                if (IsCommonFillerWord(core)) score *= 0.35;
+                if (raw.EndsWith("?") || raw.EndsWith("!")) score += 4.5;
+                else if (raw.EndsWith(",")) score += 2.2;
+                if (i == words.Count - 1) score += 2.2;
+
+                if (score > bestHeroScore)
+                {
+                    bestHeroScore = score;
+                    heroIdx = i;
+                }
+            }
+
+            if (heroIdx < 0) heroIdx = words.Count - 1;
+            roles[heroIdx] = PhraseRole.Hero;
+
+            // Pick 1 secondary Callout word on 3+ word scenes
+            if (words.Count >= 3)
+            {
+                int calloutIdx = -1;
+                double bestCallout = -1.0;
+                for (int i = 0; i < words.Count; i++)
+                {
+                    if (i == heroIdx) continue;
+                    string core = words[i].Text.Trim(',', '.', '!', '?', ';', ':', '(', ')').ToLowerInvariant();
+                    double score = core.Length;
+                    if (core is "can't" or "cant" or "don't" or "dont" or "won't" or "wont" or "who" or "what" or "why" or "when" or "all" or "never" or "always" or "his" or "her" or "this" or "not" or "no" or "loved" or "love" or "feel")
+                    {
+                        score += 5.0;
+                    }
+                    else if (IsCommonFillerWord(core))
+                    {
+                        score *= 0.3;
+                    }
+
+                    if (score > bestCallout)
+                    {
+                        bestCallout = score;
+                        calloutIdx = i;
+                    }
+                }
+
+                if (calloutIdx >= 0 && bestCallout >= 2.2)
+                {
+                    roles[calloutIdx] = PhraseRole.Callout;
+                }
+            }
+
+            return roles;
+        }
+
+        private static bool IsCommonFillerWord(string lowerCore)
+        {
+            return lowerCore is "a" or "an" or "the" or "to" or "of" or "in" or "on" or "at" or "by" or "for"
+                or "from" or "with" or "into" or "and" or "or" or "but" or "so" or "as" or "if" or "is"
+                or "am" or "are" or "was" or "be" or "been" or "i" or "i'm" or "it" or "it's" or "me"
+                or "my" or "we" or "you" or "your" or "you're" or "that" or "this" or "just" or "up"
+                or "out" or "oh" or "ooh" or "ah" or "yeah";
+        }
+
+        private static string FormatExpressiveWordText(string text, PhraseRole role, int wordIdx, uint seed)
+        {
+            if (string.IsNullOrWhiteSpace(text)) return text;
+
+            bool allAscii = true;
+            int alphaCount = 0;
+            for (int i = 0; i < text.Length; i++)
+            {
+                char c = text[i];
+                if (c > 127) { allAscii = false; break; }
+                if (char.IsLetter(c)) alphaCount++;
+            }
+
+            if (!allAscii || alphaCount < 3)
+            {
+                return role == PhraseRole.Hero ? text.ToUpperInvariant() : text;
+            }
+
+            if (role == PhraseRole.Hero)
+            {
+                bool endsWithPunch = text.EndsWith("?") || text.EndsWith("!") || text.EndsWith(",");
+                bool useMixedCase = !endsWithPunch && alphaCount >= 5 && ((seed + (uint)wordIdx) % 2 == 1);
+                return useMixedCase ? ApplyAlternatingCase(text) : text.ToUpperInvariant();
+            }
+
+            if (role == PhraseRole.Callout)
+            {
+                string lower = text.ToLowerInvariant();
+                if (lower is "who" or "all" or "now" or "why") return text.ToUpperInvariant();
+                return text;
+            }
+
+            return text;
+        }
+
+        private static string ApplyAlternatingCase(string text)
+        {
+            char[] chars = text.ToCharArray();
+            bool upper = true;
+            for (int i = 0; i < chars.Length; i++)
+            {
+                if (char.IsLetter(chars[i]))
+                {
+                    chars[i] = upper ? char.ToUpperInvariant(chars[i]) : char.ToLowerInvariant(chars[i]);
+                    upper = !upper;
+                }
+            }
+            return new string(chars);
+        }
+
+        private static List<List<int>> GroupPhraseRows(List<LyricWord> words, List<PhraseRole> roles)
+        {
+            var rows = new List<List<int>>();
+            if (words.Count == 0) return rows;
+
+            var current = new List<int>();
+            int curChars = 0;
+
+            for (int i = 0; i < words.Count; i++)
+            {
+                int wLen = words[i].Text.Length;
+                bool isHero = roles[i] == PhraseRole.Hero;
+
+                bool shouldBreak = current.Count > 0 && (
+                    current.Count >= 3 ||
+                    curChars + 1 + wLen > 12 ||
+                    (isHero && current.Count >= 1 && curChars >= 4) ||
+                    (i > 0 && roles[i - 1] == PhraseRole.Hero));
+
+                if (shouldBreak)
+                {
+                    rows.Add(current);
+                    current = new List<int>();
+                    curChars = 0;
+                }
+
+                current.Add(i);
+                curChars += (curChars > 0 ? 1 : 0) + wLen;
+            }
+
+            if (current.Count > 0) rows.Add(current);
+            return rows;
+        }
+
+        #endregion
+
+        #region Helpers & Internal Types
+
+        private enum PhraseRole
+        {
+            Ink = 0,
+            Callout = 1,
+            Hero = 2
+        }
+
+        private sealed class PhraseScene
+        {
+            public TimeSpan StartTime { get; set; }
+            public TimeSpan EndTime { get; set; }
+            public List<LyricWord> Words { get; set; } = new List<LyricWord>();
+            public bool HasWordSync { get; set; }
+            public int SourceLineIndex { get; set; }
+        }
+
+        private sealed class PhraseWordAnim
+        {
+            public FrameworkElement Element { get; set; } = null!;
+            public SolidColorBrush TextBrush { get; set; } = null!;
+            public SolidColorBrush? BadgeBrush { get; set; }
+            public PhraseRole Role { get; set; }
+            public bool IsBadge { get; set; }
+            public int WordIndex { get; set; }
+            public double BaseArcY { get; set; }
+            public TimeSpan StartTime { get; set; }
+            public ScaleTransform ScaleTransform { get; set; } = null!;
+            public TranslateTransform TranslateTransform { get; set; } = null!;
+            public KineticSpring PopSpring;
+        }
 
         private sealed class KineticWordElement
         {
             public FrameworkElement Container { get; set; } = null!;
+            public Border BadgeBorder { get; set; } = null!;
             public TextBlock TextBlock { get; set; } = null!;
+            public SolidColorBrush TextBrush { get; set; } = null!;
+            public SolidColorBrush BoxBrush { get; set; } = null!;
+            public SolidColorBrush? IconBrush { get; set; }
+            public FrameworkElement? IconElement { get; set; }
+
+            public double MeasuredWidth { get; set; }
+            public double MeasuredHeight { get; set; }
+            public double WidthFitRatio { get; set; } = 1.0;
+            public double BaseTiltDeg { get; set; } = 0.0;
+
             public ScaleTransform ScaleTransform { get; set; } = null!;
             public TranslateTransform TranslateTransform { get; set; } = null!;
             public SkewTransform SkewTransform { get; set; } = null!;
             public RotateTransform RotateTransform { get; set; } = null!;
-
-            public KineticSpring ScaleXSpring;
-            public KineticSpring ScaleYSpring;
-            public KineticSpring TranslateXSpring;
-            public KineticSpring TranslateYSpring;
-            public KineticSpring OpacitySpring;
-
-            public double SkewX;
-            public double TargetOpacity = 1.0;
-            public double CenterX;
-            public double CenterY;
-            public bool IsHighlighted;
-            public Color HighlightColor;
-            public KineticTemplate Template;
-
-            // Sticker mode support (seeded tilt + per-frame wobble)
-            public double BaseRotation;
-            public double WobblePhase;
-            public double RiseOffset;
-
-            // Lens mode support: resting vertical offset of this word's row from stage center
-            public double LensBaseOffsetY;
-
-            // Letters mode support
-            public List<TextBlock>? LetterBlocks;
-            public List<KineticSpring>? LetterRotateXSprings;
         }
 
-        private KineticWordElement CreateWordElement(string text, double fontSize, Color color, bool isHighlighted, KineticTemplate template)
+        private List<LyricWord> CreateFallbackWords(string text, TimeSpan lineStart, TimeSpan lineEnd)
         {
-            var scale = new ScaleTransform(1, 1);
-            var translate = new TranslateTransform(0, 0);
-            var skew = new SkewTransform(0, 0);
-            var rotate = new RotateTransform(0);
-
-            var tg = new TransformGroup();
-            tg.Children.Add(scale);
-            tg.Children.Add(skew);
-            tg.Children.Add(rotate);
-            tg.Children.Add(translate);
-
-            var tb = new TextBlock
+            var list = new List<LyricWord>();
+            if (string.IsNullOrWhiteSpace(text)) return list;
+            var parts = text.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
+            double span = Math.Max(0.1, (lineEnd - lineStart).TotalSeconds);
+            for (int i = 0; i < parts.Length; i++)
             {
-                Text = text.ToUpperInvariant(),
-                FontFamily = new FontFamily("Segoe UI, Inter, Arial Black"),
-                FontWeight = FontWeights.Black,
-                FontSize = fontSize,
-                Foreground = new SolidColorBrush(color),
-                RenderTransform = tg,
-                RenderTransformOrigin = new Point(0.5, 0.5),
-                Margin = new Thickness(fontSize * 0.12, 0, fontSize * 0.12, 0)
-            };
-
-            // Deep drop shadow + glowing accent halo if highlighted
-            if (isHighlighted)
-            {
-                var halo = new DropShadowEffect
+                list.Add(new LyricWord
                 {
-                    Color = color,
-                    BlurRadius = 14.0,
-                    ShadowDepth = 0.0,
-                    Opacity = 0.85,
-                    RenderingBias = RenderingBias.Performance
-                };
-                halo.Freeze();
-                tb.Effect = halo;
+                    Index = i,
+                    Text = parts[i],
+                    StartTime = lineStart + TimeSpan.FromSeconds(span * i / parts.Length),
+                    EndTime = lineStart + TimeSpan.FromSeconds(span * (i + 1) / parts.Length)
+                });
             }
-            else
-            {
-                tb.Effect = DefaultWordShadow;
-            }
-
-            var elem = new KineticWordElement
-            {
-                Container = tb,
-                TextBlock = tb,
-                ScaleTransform = scale,
-                TranslateTransform = translate,
-                SkewTransform = skew,
-                RotateTransform = rotate,
-                ScaleXSpring = KineticSpring.Create(1.0),
-                ScaleYSpring = KineticSpring.Create(1.0),
-                TranslateXSpring = KineticSpring.Create(0.0),
-                TranslateYSpring = KineticSpring.Create(0.0),
-                OpacitySpring = KineticSpring.Create(1.0),
-                IsHighlighted = isHighlighted,
-                HighlightColor = color,
-                Template = template
-            };
-
-            return elem;
+            return list;
         }
 
-        private KineticWordElement CreateLettersElement(string text, double fontSize, Color color, bool isHighlighted, bool fromTop)
+        private static double Lerp(double a, double b, double t)
         {
-            var letters = KineticLayout.SplitLetters(text.ToUpperInvariant());
-            var letterPanel = new StackPanel
-            {
-                Orientation = Orientation.Horizontal,
-                Margin = new Thickness(fontSize * 0.12, 0, fontSize * 0.12, 0)
-            };
-
-            var letterBlocks = new List<TextBlock>();
-            var springs = new List<KineticSpring>();
-
-            // Single frozen drop shadow on the word's letter panel instead of per-letter
-            if (isHighlighted)
-            {
-                var halo = new DropShadowEffect
-                {
-                    Color = color,
-                    BlurRadius = 14.0,
-                    ShadowDepth = 0.0,
-                    Opacity = 0.85,
-                    RenderingBias = RenderingBias.Performance
-                };
-                halo.Freeze();
-                letterPanel.Effect = halo;
-            }
-            else
-            {
-                letterPanel.Effect = DefaultWordShadow;
-            }
-
-            foreach (var ch in letters)
-            {
-                var scale = new ScaleTransform(1, 1);
-                var tb = new TextBlock
-                {
-                    Text = ch,
-                    FontFamily = new FontFamily("Segoe UI, Inter, Arial Black"),
-                    FontWeight = FontWeights.Black,
-                    FontSize = fontSize,
-                    Foreground = new SolidColorBrush(color),
-                    RenderTransform = scale,
-                    RenderTransformOrigin = new Point(0.5, 0.5)
-                };
-
-                letterBlocks.Add(tb);
-                // Flip in scaleY from 0 to 1
-                springs.Add(KineticSpring.Create(0.0, 160.0, 22.0));
-                letterPanel.Children.Add(tb);
-            }
-
-            var elem = new KineticWordElement
-            {
-                Container = letterPanel,
-                LetterBlocks = letterBlocks,
-                LetterRotateXSprings = springs,
-                ScaleTransform = new ScaleTransform(1, 1),
-                TranslateTransform = new TranslateTransform(0, 0),
-                SkewTransform = new SkewTransform(0, 0),
-                RotateTransform = new RotateTransform(0),
-                ScaleXSpring = KineticSpring.Create(1.0),
-                ScaleYSpring = KineticSpring.Create(1.0),
-                TranslateXSpring = KineticSpring.Create(0.0),
-                TranslateYSpring = KineticSpring.Create(0.0),
-                OpacitySpring = KineticSpring.Create(0.0),
-                IsHighlighted = isHighlighted,
-                HighlightColor = color,
-                Template = KineticTemplate.Letters
-            };
-
-            return elem;
+            return a + (b - a) * Math.Clamp(t, 0.0, 1.0);
         }
 
-        private void UpdateWordAnimations(int revealed, double dt, double stageW, double stageH, double driftX, double driftY)
+        private static Color LerpColor(Color a, Color b, double t)
         {
-            for (int i = 0; i < _activeWordElements.Count; i++)
-            {
-                var elem = _activeWordElements[i];
-                bool isSung = i < revealed;
-                bool isActive = i == revealed - 1;
-
-                if (elem.Template == KineticTemplate.Flow)
-                {
-                    elem.TargetOpacity = isSung ? 1.0 : 0.32;
-                    elem.ScaleXSpring.Target = isActive ? 1.05 : 1.0;
-                    elem.ScaleYSpring.Target = isActive ? 1.05 : 1.0;
-                    elem.Container.Opacity += (elem.TargetOpacity - elem.Container.Opacity) * Math.Min(1.0, dt * 10.0);
-                }
-                else if (elem.Template == KineticTemplate.Letters)
-                {
-                    if (isSung)
-                    {
-                        elem.Container.Opacity = 1.0;
-                        if (elem.LetterRotateXSprings != null && elem.LetterBlocks != null)
-                        {
-                            for (int j = 0; j < elem.LetterRotateXSprings.Count; j++)
-                            {
-                                var s = elem.LetterRotateXSprings[j];
-                                s.Target = 1.0;
-                                s.Update(dt);
-                                elem.LetterRotateXSprings[j] = s;
-
-                                if (elem.LetterBlocks[j].RenderTransform is ScaleTransform st)
-                                {
-                                    st.ScaleY = Math.Clamp(s.Value, 0.0, 1.1);
-                                }
-                            }
-                        }
-                    }
-                    else
-                    {
-                        elem.Container.Opacity = 0.0;
-                    }
-                }
-                else if (elem.Template == KineticTemplate.Sticker)
-                {
-                    if (isSung)
-                    {
-                        elem.TargetOpacity = 1.0;
-                        elem.ScaleXSpring.Target = isActive ? 1.18 : 1.0;
-                        elem.ScaleYSpring.Target = isActive ? 1.18 : 1.0;
-                    }
-                    else
-                    {
-                        elem.TargetOpacity = 0.42;
-                        elem.ScaleXSpring.Target = 1.0;
-                        elem.ScaleYSpring.Target = 1.0;
-                    }
-
-                    elem.OpacitySpring.Target = elem.TargetOpacity;
-                    elem.OpacitySpring.Update(dt);
-                    elem.ScaleXSpring.Update(dt);
-                    elem.ScaleYSpring.Update(dt);
-
-                    elem.Container.Opacity = Math.Clamp(elem.OpacitySpring.Value * ComputeLensFade(elem, stageH), 0.0, 1.0);
-                    elem.ScaleTransform.ScaleX = elem.ScaleXSpring.Value;
-                    elem.ScaleTransform.ScaleY = elem.ScaleYSpring.Value;
-
-                    // Sticker wobble: each cut-out sways slightly, the active singing word more
-                    double wobble = Math.Sin(_ambientTime * 2.5 + elem.WobblePhase) * (isActive ? 3.0 : 0.8);
-                    elem.RotateTransform.Angle = elem.BaseRotation + wobble;
-                }
-                else if (elem.Template == KineticTemplate.Fisheye)
-                {
-                    if (isSung)
-                    {
-                        elem.TargetOpacity = 1.0;
-                        elem.ScaleXSpring.Target = isActive ? 1.14 : 1.0;
-                        elem.ScaleYSpring.Target = isActive ? 1.14 : 1.0;
-                    }
-                    else
-                    {
-                        elem.TargetOpacity = 0.35;
-                        elem.ScaleXSpring.Target = 1.0;
-                        elem.ScaleYSpring.Target = 1.0;
-                    }
-
-                    elem.OpacitySpring.Target = elem.TargetOpacity;
-                    elem.OpacitySpring.Update(dt);
-                    elem.ScaleXSpring.Update(dt);
-                    elem.ScaleYSpring.Update(dt);
-
-                    elem.Container.Opacity = Math.Clamp(elem.OpacitySpring.Value * ComputeLensFade(elem, stageH), 0.0, 1.0);
-                    elem.ScaleTransform.ScaleX = elem.ScaleXSpring.Value;
-                    elem.ScaleTransform.ScaleY = elem.ScaleYSpring.Value;
-                }
-                else
-                {
-                    if (isSung)
-                    {
-                        elem.OpacitySpring.Target = 1.0;
-                        elem.ScaleXSpring.Target = 1.0;
-                        elem.ScaleYSpring.Target = 1.0;
-                        elem.TranslateXSpring.Target = 0.0;
-                        elem.TranslateYSpring.Target = 0.0;
-                        elem.SkewX *= Math.Max(0.0, 1.0 - dt * 8.0);
-                    }
-                    else
-                    {
-                        elem.OpacitySpring.Target = 0.0;
-                    }
-
-                    elem.OpacitySpring.Update(dt);
-                    elem.ScaleXSpring.Update(dt);
-                    elem.ScaleYSpring.Update(dt);
-                    elem.TranslateXSpring.Update(dt);
-                    elem.TranslateYSpring.Update(dt);
-
-                    elem.Container.Opacity = Math.Clamp(elem.OpacitySpring.Value, 0.0, 1.0);
-                    elem.ScaleTransform.ScaleX = elem.ScaleXSpring.Value;
-                    elem.ScaleTransform.ScaleY = elem.ScaleYSpring.Value;
-                    elem.TranslateTransform.X = elem.TranslateXSpring.Value;
-                    elem.TranslateTransform.Y = elem.TranslateYSpring.Value;
-                    elem.SkewTransform.AngleX = elem.SkewX;
-                }
-            }
-
-            // Camera drift
-            _cameraTranslateTransform.X = driftX;
-            _cameraTranslateTransform.Y = driftY;
-        }
-
-        #endregion
-
-        #region FitBox & Helpers
-
-        /// <summary>
-        /// Fades a lens-riding word by its distance from the center of the glass so
-        /// lyrics materialise out of the bottom and dissolve as they leave the top.
-        /// </summary>
-        private double ComputeLensFade(KineticWordElement elem, double stageH)
-        {
-            if (!_fisheyeRiseActive) return 1.0;
-
-            // Row offset + live rise, measured from the center of the lens. Both are
-            // in camera-canvas space, so the camera scale converts them to the stage.
-            double wordY = (elem.LensBaseOffsetY + _fisheyeRiseOffsetY) * _cameraScaleTransform.ScaleY;
-            double half = Math.Max(1.0, stageH * 0.5);
-            double dist = Math.Abs(wordY) / half;
-
-            double fade = 1.0 - SmoothStep(0.30, 0.95, dist);
-            return Math.Clamp(fade, 0.0, 1.0);
+            t = Math.Clamp(t, 0.0, 1.0);
+            return Color.FromArgb(
+                (byte)Math.Round(a.A + (b.A - a.A) * t),
+                (byte)Math.Round(a.R + (b.R - a.R) * t),
+                (byte)Math.Round(a.G + (b.G - a.G) * t),
+                (byte)Math.Round(a.B + (b.B - a.B) * t));
         }
 
         private static double SmoothStep(double edge0, double edge1, double x)
         {
+            if (edge0 > edge1)
+            {
+                double tDesc = Math.Clamp((edge0 - x) / Math.Max(1e-4, edge0 - edge1), 0.0, 1.0);
+                return tDesc * tDesc * (3.0 - 2.0 * tDesc);
+            }
             double t = Math.Clamp((x - edge0) / Math.Max(1e-4, edge1 - edge0), 0.0, 1.0);
             return t * t * (3.0 - 2.0 * t);
-        }
-
-        private double FitFontToRows(List<List<LyricWord>> rows, double maxW, double maxH, double minFont, double maxFont)
-        {
-            double longestEm = 0.5;
-            foreach (var r in rows)
-            {
-                double rowLen = 0;
-                foreach (var w in r) rowLen += KineticLayout.VisualLength(w.Text) + 0.25;
-                if (rowLen > longestEm) longestEm = rowLen;
-            }
-
-            double fontByWidth = maxW / longestEm;
-            double fontByHeight = (maxH / Math.Max(1, rows.Count)) * 0.72;
-            double chosen = Math.Min(fontByWidth, fontByHeight);
-
-            return Math.Clamp(chosen, minFont, maxFont);
-        }
-
-        private void ApplyFitBox(double stageW, double stageH)
-        {
-            if (_cameraCanvas.Children.Count == 0) return;
-
-            var root = _layoutRoot as FrameworkElement;
-            if (root == null) return;
-
-            root.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-            double measuredW = root.DesiredSize.Width;
-            double measuredH = root.DesiredSize.Height;
-
-            double safeW = stageW * 0.88;
-            double safeH = stageH * 0.70;
-
-            double scale = 1.0;
-            if (measuredW > safeW || measuredH > safeH)
-            {
-                double scaleX = safeW / Math.Max(1.0, measuredW);
-                double scaleY = safeH / Math.Max(1.0, measuredH);
-                scale = Math.Min(scaleX, scaleY);
-            }
-
-            _cameraScaleTransform.ScaleX = scale;
-            _cameraScaleTransform.ScaleY = scale;
-            _cameraScaleTransform.CenterX = stageW / 2.0;
-            _cameraScaleTransform.CenterY = stageH / 2.0;
-
-            Canvas.SetLeft(root, (stageW - measuredW) / 2.0);
-            Canvas.SetTop(root, (stageH - measuredH) / 2.0);
-
-            // Compute center of each word element for word ripples
-            foreach (var elem in _activeWordElements)
-            {
-                Point pos = elem.Container.TranslatePoint(new Point(0, 0), _hostCanvas);
-                elem.CenterX = pos.X + elem.Container.ActualWidth / 2.0;
-                elem.CenterY = pos.Y + elem.Container.ActualHeight / 2.0;
-                if (double.IsNaN(elem.CenterX)) elem.CenterX = stageW / 2.0;
-                if (double.IsNaN(elem.CenterY)) elem.CenterY = stageH / 2.0;
-            }
-        }
-
-        #endregion
-
-        #region Word Ripples
-
-        private void EmitWordRipple(double x, double y, Color color)
-        {
-            _ripples.Add(new Ripple
-            {
-                X = x,
-                Y = y,
-                Age = 0.0,
-                MaxAge = 1.4,
-                MaxRadius = 140.0,
-                Color = color
-            });
-        }
-
-        private void UpdateRipples(double dt)
-        {
-            for (int i = _ripples.Count - 1; i >= 0; i--)
-            {
-                var r = _ripples[i];
-                r.Age += dt;
-                if (r.Age >= r.MaxAge)
-                {
-                    _ripples.RemoveAt(i);
-                }
-                else
-                {
-                    _ripples[i] = r;
-                }
-            }
-
-            for (int i = 0; i < _ripplePool.Count; i++)
-            {
-                var el = _ripplePool[i];
-                if (i < _ripples.Count)
-                {
-                    var r = _ripples[i];
-                    double progress = r.Age / r.MaxAge;
-                    double radius = r.MaxRadius * (1.0 - Math.Pow(1.0 - progress, 2.5));
-                    double opacity = (1.0 - progress) * 0.45;
-
-                    var (st, tt) = _rippleTransforms[i];
-                    double scale = Math.Max(0.01, radius / 50.0);
-                    st.ScaleX = scale;
-                    st.ScaleY = scale;
-                    tt.X = r.X - 50.0;
-                    tt.Y = r.Y - 50.0;
-
-                    if (el.Stroke is SolidColorBrush scb && !scb.IsFrozen)
-                    {
-                        if (scb.Color != r.Color) scb.Color = r.Color;
-                    }
-                    else
-                    {
-                        el.Stroke = new SolidColorBrush(r.Color);
-                    }
-                    el.Opacity = opacity;
-
-                    if (el.Visibility != Visibility.Visible) el.Visibility = Visibility.Visible;
-                }
-                else
-                {
-                    if (el.Visibility != Visibility.Collapsed) el.Visibility = Visibility.Collapsed;
-                }
-            }
         }
 
         #endregion

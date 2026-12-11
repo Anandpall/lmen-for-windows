@@ -80,10 +80,49 @@ namespace LmenV2.Rendering.Kinetic
         public const int MaxWordsPerRow = 2;
 
         /// <summary>
-        /// Chance that a row is allowed to hold a third word, for occasional rhythm
-        /// variation. Deliberately tiny so three-up rows stay rare.
+        /// Rows are capped at two words, so this is kept at zero to guarantee no
+        /// three-word bundles ever appear.
         /// </summary>
-        public const double TripleWordRowChance = 0.01;
+        public const double TripleWordRowChance = 0.0;
+
+        /// <summary>
+        /// Deterministic FNV-based seed for a word list. The salt lets callers get
+        /// different (but repeatable) groupings from the same words.
+        /// </summary>
+        public static uint WordSeed(IReadOnlyList<LyricWord> words, int salt)
+        {
+            uint seed = (uint)(words?.Count ?? 0) * 2654435761u;
+            if (words != null)
+            {
+                for (int i = 0; i < words.Count; i++)
+                {
+                    seed ^= HashString(words[i].Text);
+                    seed *= 16777619u;
+                }
+            }
+            return seed ^ (uint)salt;
+        }
+
+        /// <summary>
+        /// Split word indices into short runs of at most two words. Bundling a second
+        /// word keeps phrases readable while never exceeding a two-word row.
+        /// </summary>
+        public static List<(int StartIndex, int Count)> GroupWordRanges(IReadOnlyList<LyricWord> words, uint seed)
+        {
+            var ranges = new List<(int StartIndex, int Count)>();
+            if (words == null || words.Count == 0) return ranges;
+
+            int index = 0;
+            while (index < words.Count)
+            {
+                int remaining = words.Count - index;
+                int take = Math.Min(MaxWordsPerRow, remaining);
+                ranges.Add((index, take));
+                index += take;
+            }
+
+            return ranges;
+        }
 
         /// <summary>
         /// Group lyric words into short rows of at most two words (rarely three).
@@ -95,32 +134,21 @@ namespace LmenV2.Rendering.Kinetic
             var result = new List<List<LyricWord>>();
             if (words == null || words.Count == 0) return result;
 
-            // Deterministic per-line seed so a line always keeps the same rhythm.
-            uint seed = (uint)words.Count * 2654435761u;
-            foreach (var w in words)
+            // A timed chunk is 2-3 words and reads best stacked top-to-bottom,
+            // one word per row, instead of squeezed side by side.
+            if (words.Count <= MaxWordsPerRow + 1)
             {
-                seed ^= HashString(w.Text);
-                seed *= 16777619u;
+                foreach (var w in words)
+                {
+                    result.Add(new List<LyricWord> { w });
+                }
+                return result;
             }
-            var rng = CreateRng(seed ^ (uint)maxRows);
 
-            int index = 0;
-            while (index < words.Count)
+            var ranges = GroupWordRanges(words, WordSeed(words, maxRows));
+            foreach (var range in ranges)
             {
-                int remaining = words.Count - index;
-                int take = Math.Min(MaxWordsPerRow, remaining);
-
-                if (remaining >= MaxWordsPerRow + 1 && rng() < TripleWordRowChance)
-                {
-                    take = MaxWordsPerRow + 1;
-                }
-
-                var row = new List<LyricWord>(take);
-                for (int k = 0; k < take; k++)
-                {
-                    row.Add(words[index++]);
-                }
-                result.Add(row);
+                result.Add(words.GetRange(range.StartIndex, range.Count));
             }
 
             return result;

@@ -45,7 +45,7 @@ namespace LmenV2.Views
         /// the transport by the configured offset, and lyric-initiated seeks
         /// compensate in the opposite direction.
         /// </summary>
-        private TimeSpan LyricClockPosition => _currentTrackPosition - TimeSpan.FromMilliseconds(SettingsService.Instance.LyricsOffsetMs);
+        private TimeSpan LyricClockPosition => _currentTrackPosition - TimeSpan.FromMilliseconds(SettingsService.Instance.LyricsOffsetMs) is var t && t < TimeSpan.Zero ? TimeSpan.Zero : t;
         private static TimeSpan ToTrackPosition(TimeSpan lyricTime) => lyricTime + TimeSpan.FromMilliseconds(SettingsService.Instance.LyricsOffsetMs);
 
         // TV ambient background drifting motion (continuous multi-harmonic false-motion aesthetic)
@@ -99,6 +99,8 @@ namespace LmenV2.Views
         // Timed Synced Lyrics Engine (Fullscreen Karaoke Stage)
         private bool _isLyricsMode = false;
         private TrackLyrics? _currentLyrics;
+        private TrackLyrics? _kineticLyricsApplied;
+        private string? _loadingLyricsForSongKey;
         private System.Threading.CancellationTokenSource? _lyricsCts;
         private int _activeLineIndex = -1;
         private double _targetScrollOffset = 0.0;
@@ -106,6 +108,7 @@ namespace LmenV2.Views
         private bool _isUserScrolledAway = false;
         private System.Windows.Threading.DispatcherTimer? _userScrollResumeTimer;
         private System.Windows.Threading.DispatcherTimer? _lyricsChromeTimer;
+        private System.Windows.Threading.DispatcherTimer? _lyricsStatusTimer;
         private readonly List<LyricLineItem> _lyricItems = new List<LyricLineItem>();
 
         // BitChord lyrics tools: source picker, translate / romanize, manual sync offset
@@ -129,6 +132,8 @@ namespace LmenV2.Views
         private System.Windows.Threading.DispatcherTimer? _motionHintTimer;
         private System.Windows.Threading.DispatcherTimer? _albumVideoFrameTimer;
         private System.Windows.Threading.DispatcherTimer? _fullscreenVideoFrameTimer;
+        private System.Windows.Threading.DispatcherTimer? _motionPaletteTimer;
+        private (Color Dominant, Color Secondary)? _latestMotionPalette;
         private System.Windows.Threading.DispatcherTimer? _motionBarFadeTimer;
 
         // Cotodama / LyricalStudio Kinetic Typography Stage Renderer
@@ -328,6 +333,8 @@ namespace LmenV2.Views
 
             InitSliderValues();
             _kineticRenderer = new KineticStageRenderer(KineticLyricsCanvas);
+            _kineticRenderer.SetTemplateChoice(KineticTemplate.Fisheye);
+            if (LyricsStyleText != null) LyricsStyleText.Text = "FISHEYE LENS";
             ApplyGeometry();
             UpdateWindowClip();
             UpdateColors(_mediaService.CurrentTrack);
@@ -457,10 +464,25 @@ namespace LmenV2.Views
             double dt = (now - _lastFrameTime).TotalSeconds;
             _lastFrameTime = now;
 
-            if (dt <= 0.0 || dt > 0.1) dt = 0.016;
+            // Clamp instead of resetting: after a hiccup the animation should advance a
+            // bounded step rather than snap backwards in time.
+            if (dt <= 0.0) dt = 0.016;
+            else if (dt > 0.05) dt = 0.05;
 
-            // 1. ROTATION SPEED DIRECTLY DRIVEN BY MUSIC
+            // 1. ROTATION SPEED DIRECTLY DRIVEN BY MUSIC -- skipped in lyrics
+            // mode: the black lyrics stage fully covers the player, so the
+            // edge beam + backdrop sway underneath is pure wasted GPU/CPU.
             float rawEnergy = _audioReactivityEnabled ? _audioService.CurrentEnergy : 0f;
+            if (_isLyricsMode)
+            {
+                // 5. TIMED LYRICS SYNC (Cotodama / LyricalStudio Kinetic Stage Engine)
+                var lyricPos = LyricClockPosition;
+                _kineticRenderer?.UpdateFrame(lyricPos, dt);
+
+                if ((_renderFrameCount & 15) == 0)
+                    UpdateTaskbarVisibilityOnHover();
+                return;
+            }
             double speedMultiplier = _settings.RotationSpeed;
 
             // Track dynamic kick & bass excitement for the "excited jump" effect
@@ -669,10 +691,10 @@ namespace LmenV2.Views
             BackdropTranslateTransform.Y = swayY;
 
             // 4. BUTTERY-SMOOTH PROGRESS BAR ADVANCEMENT
-            if (_isPlaying && _currentTrackDuration > TimeSpan.Zero && !_isUserSeeking)
+            if (_isPlaying && !_isUserSeeking)
             {
                 _currentTrackPosition += TimeSpan.FromSeconds(dt);
-                if (_currentTrackPosition > _currentTrackDuration)
+                if (_currentTrackDuration > TimeSpan.Zero && _currentTrackPosition > _currentTrackDuration)
                 {
                     _currentTrackPosition = _currentTrackDuration;
                 }
@@ -687,7 +709,13 @@ namespace LmenV2.Views
             }
 
             // 6. ACCESSIBLE TASKBAR ON HOVER (WHEN IN FULLSCREEN MODE)
-            UpdateTaskbarVisibilityOnHover();
+            // PERF: Win32 cursor/window polling every frame is wasteful; the
+            // taskbar only needs checking a few times a second. Sub-sample
+            // to every 15th frame (~4x/s at 60fps) — still feels instant.
+            if ((_renderFrameCount & 15) == 0)
+            {
+                UpdateTaskbarVisibilityOnHover();
+            }
         }
 
         private void OnTrackUpdated(MediaTrackInfo track)
@@ -699,17 +727,19 @@ namespace LmenV2.Views
         {
             Dispatcher.Invoke(() =>
             {
-                if (DateTime.UtcNow < _ignoreStaleTimelineUntil)
+                // Same stale-report guard as the track-update path: during the
+                // post-seek suppression window, drop reports far from the
+                // seek target instead of letting them yank the clock back.
+                if (DateTime.UtcNow < _ignoreStaleTimelineUntil &&
+                    Math.Abs((position - _seekTargetTime).TotalSeconds) > 2.5)
                 {
-                    if (Math.Abs((position - _currentTrackPosition).TotalSeconds) <= 2.5)
-                    {
-                        _currentTrackPosition = _lyricClock.Reconcile(_currentTrackPosition, position, _isPlaying);
-                        _currentTrackDuration = duration;
-                        _ignoreStaleTimelineUntil = DateTime.MinValue;
-                    }
+                    _currentTrackDuration = duration;
                 }
                 else
                 {
+                    if (DateTime.UtcNow < _ignoreStaleTimelineUntil)
+                        _ignoreStaleTimelineUntil = DateTime.MinValue;
+
                     _currentTrackDuration = duration;
                     _currentTrackPosition = _lyricClock.Reconcile(_currentTrackPosition, position, _isPlaying);
                 }
@@ -776,6 +806,8 @@ namespace LmenV2.Views
                 ResetMotionArtwork();
                 SetPlayPauseIconState(false);
                 _currentLyrics = null;
+                _kineticLyricsApplied = null;
+                _loadingLyricsForSongKey = null;
                 UpdateLyricsButtonAvailability(hasLyrics: false, isInstrumental: false);
                 return;
             }
@@ -806,7 +838,8 @@ namespace LmenV2.Views
             // Detect if this is a new song (or initial load):
             string trackTitle = track.Title?.Trim() ?? string.Empty;
             string trackArtist = track.Artist?.Trim() ?? string.Empty;
-            string newSongKey = !string.IsNullOrEmpty(trackTitle) ? $"{trackTitle} - {trackArtist}" : string.Empty;
+            bool isPlaceholderTrack = string.IsNullOrEmpty(trackTitle) || trackTitle == "Ready to Play" || trackTitle == "Unknown Track" || trackTitle == "No Track Playing";
+            string newSongKey = !isPlaceholderTrack ? $"{trackTitle} - {trackArtist}" : string.Empty;
             bool isNewSong = !string.IsNullOrEmpty(newSongKey) && (_currentSongKey == null || newSongKey != _currentSongKey);
 
             if (isNewSong)
@@ -829,6 +862,8 @@ namespace LmenV2.Views
             else if (string.IsNullOrEmpty(newSongKey))
             {
                 _currentLyrics = null;
+                _kineticLyricsApplied = null;
+                _loadingLyricsForSongKey = null;
                 UpdateLyricsButtonAvailability(hasLyrics: false, isInstrumental: false);
                 ResetMotionArtwork();
             }
@@ -877,31 +912,27 @@ namespace LmenV2.Views
                 }
             }
 
-            // Snap-back protection:
-            // When user seeks, GSMTC sends stale position events for up to 2 seconds before the player's
-            // timeline reflects the jump. If the incoming position is stale, do not overwrite our local position!
-            if (DateTime.UtcNow < _ignoreStaleTimelineUntil)
+            // Snap-back protection: after an explicit user seek the player may
+            // briefly report the pre-seek position. Only trust reports that
+            // land near our seek target; anything else is stale and dropped.
+            // Once the suppression window expires, every report reconciles
+            // normally (the reconciler rate-limits corrections, so a single
+            // jittery report can no longer leave lyrics permanently drifted).
+            if (DateTime.UtcNow < _ignoreStaleTimelineUntil &&
+                Math.Abs((track.Position - _seekTargetTime).TotalSeconds) > 2.5)
             {
-                if (Math.Abs((track.Position - _currentTrackPosition).TotalSeconds) > 2.5)
-                {
-                    // Stale update: ignore position, but record playing status and duration
-                    _isPlaying = track.IsPlaying;
-                    _currentTrackDuration = track.Duration;
-                }
-                else
-                {
-                    // Player has caught up to our seek!
-                    _currentTrackPosition = _lyricClock.Reconcile(_currentTrackPosition, track.Position, track.IsPlaying);
-                    _currentTrackDuration = track.Duration;
-                    _isPlaying = track.IsPlaying;
-                    _ignoreStaleTimelineUntil = DateTime.MinValue; // reset suppression
-                }
+                // Stale update: ignore position, but record playing status and duration
+                _isPlaying = track.IsPlaying;
+                _currentTrackDuration = track.Duration;
             }
             else
             {
+                if (DateTime.UtcNow < _ignoreStaleTimelineUntil)
+                    _ignoreStaleTimelineUntil = DateTime.MinValue; // player caught up
+
                 _isPlaying = track.IsPlaying;
                 _currentTrackDuration = track.Duration;
-                _currentTrackPosition = _lyricClock.Reconcile(_currentTrackPosition, track.Position, _isPlaying);
+                _currentTrackPosition = _lyricClock.Reconcile(_currentTrackPosition, track.Position, track.IsPlaying);
             }
 
             if (!_isUserSeeking)
@@ -914,7 +945,15 @@ namespace LmenV2.Views
 
             if (_currentLyrics != null)
             {
-                _kineticRenderer?.SetLyrics(_currentLyrics, track.Title ?? "Ready to Play", track.Artist ?? "Play music to begin", effectiveColor, track.AccentColor);
+                if (!ReferenceEquals(_kineticLyricsApplied, _currentLyrics))
+                {
+                    _kineticLyricsApplied = _currentLyrics;
+                    _kineticRenderer?.SetLyrics(_currentLyrics, track.Title ?? "Ready to Play", track.Artist ?? "Play music to begin", effectiveColor, track.SecondaryColor);
+                }
+                else
+                {
+                    _kineticRenderer?.SetPalette(effectiveColor, track.SecondaryColor);
+                }
             }
         }
 
@@ -2327,6 +2366,8 @@ namespace LmenV2.Views
             _albumVideoFrameTimer = null;
             _fullscreenVideoFrameTimer?.Stop();
             _fullscreenVideoFrameTimer = null;
+            _motionPaletteTimer?.Stop();
+            _motionPaletteTimer = null;
             try { AlbumCoverVideo?.Stop(); } catch { }
             try { FullscreenMotionVideo?.Stop(); } catch { }
             _userScrollResumeTimer?.Stop();
@@ -2425,7 +2466,11 @@ namespace LmenV2.Views
                     LyricsArtistText.Text = _mediaService.CurrentTrack.Artist ?? "Play music to begin";
                 }
 
-                if (_currentLyrics == null)
+                string currentSongKey = !string.IsNullOrWhiteSpace(_mediaService.CurrentTrack?.Title)
+                    ? $"{_mediaService.CurrentTrack!.Title.Trim()} - {_mediaService.CurrentTrack!.Artist?.Trim() ?? ""}"
+                    : string.Empty;
+
+                if (_currentLyrics == null && (string.IsNullOrEmpty(currentSongKey) || _loadingLyricsForSongKey != currentSongKey))
                 {
                     _ = LoadLyricsForCurrentSongAsync(_mediaService.CurrentTrack);
                 }
@@ -2454,10 +2499,19 @@ namespace LmenV2.Views
         {
             if (!_isLyricsMode) return;
 
-            // WPF re-raises MouseMove while animated lyrics shift under a still cursor.
-            // Only treat this as real user movement when the pointer actually moved.
+            // LyricsHeaderBar is anchored to the bottom edge. WPF MouseMove
+            // does not bubble through a grid's empty middle, so movement over
+            // the center of the screen only reaches us via the window. Keep
+            // the handler, and always reveal chrome when the pointer is
+            // inside the bottom control band so moving down to the buttons
+            // never lets them fade mid-reach.
             var pos = e.GetPosition(this);
-            if (Math.Abs(pos.X - _lastLyricsChromeMousePos.X) < 0.5 &&
+            double bandTop = ActualHeight > 0 ? ActualHeight - 130 : 0;
+            bool inControlBand = LyricsHeaderBar != null &&
+                pos.Y >= bandTop;
+
+            if (!inControlBand &&
+                Math.Abs(pos.X - _lastLyricsChromeMousePos.X) < 0.5 &&
                 Math.Abs(pos.Y - _lastLyricsChromeMousePos.Y) < 0.5)
             {
                 return;
@@ -2508,7 +2562,7 @@ namespace LmenV2.Views
             {
                 _lyricsChromeTimer = new System.Windows.Threading.DispatcherTimer
                 {
-                    Interval = TimeSpan.FromSeconds(2.6)
+                    Interval = TimeSpan.FromSeconds(4.5)
                 };
                 _lyricsChromeTimer.Tick += LyricsChromeTimer_Tick;
             }
@@ -2522,8 +2576,15 @@ namespace LmenV2.Views
             _lyricsChromeTimer?.Stop();
             if (!_isLyricsMode) return;
 
-            // Never fade while hovering the chrome or while a lyrics dialog is open
-            if ((LyricsTitlePill != null && LyricsTitlePill.IsMouseOver) ||
+            // Never fade while the pointer is anywhere inside the bottom
+            // control band, hovering the chrome, or while a lyrics dialog is
+            // open. (The old 2.6s timer faded the buttons out from under the
+            // user's cursor, which read as "the buttons don't work".)
+            var ptr = System.Windows.Input.Mouse.GetPosition(this);
+            double bandTop = ActualHeight > 0 ? ActualHeight - 130 : 0;
+            bool pointerInBand = ptr.Y >= bandTop;
+            if (pointerInBand ||
+                (LyricsTitlePill != null && LyricsTitlePill.IsMouseOver) ||
                 (LyricsActionPanel != null && LyricsActionPanel.IsMouseOver))
             {
                 ResetLyricsChromeTimer();
@@ -2637,6 +2698,11 @@ namespace LmenV2.Views
             KineticLyricsCanvas.Visibility = isSynced ? Visibility.Visible : Visibility.Collapsed;
             LyricsScrollViewer.Visibility = isSynced ? Visibility.Collapsed : Visibility.Visible;
 
+            if (_currentLyrics != null && _currentLyrics.HasLyrics && !_currentLyrics.IsInstrumental && LyricsStatusOverlay != null)
+            {
+                LyricsStatusOverlay.Visibility = Visibility.Collapsed;
+            }
+
             if (SyncLyricsPillButton != null)
             {
                 SyncLyricsPillButton.Visibility = Visibility.Collapsed;
@@ -2660,18 +2726,24 @@ namespace LmenV2.Views
             _targetScrollOffset = 0;
             LyricsScrollViewer.ScrollToVerticalOffset(0);
 
-            if (track == null || string.IsNullOrWhiteSpace(track.Title) || track.Title == "Ready to Play" || track.Title == "Unknown Track")
+            if (track == null || string.IsNullOrWhiteSpace(track.Title) || track.Title == "Ready to Play" || track.Title == "Unknown Track" || track.Title == "No Track Playing")
             {
+                _loadingLyricsForSongKey = null;
                 _currentLyrics = null;
+                _kineticLyricsApplied = null;
                 UpdateLyricsButtonAvailability(hasLyrics: false, isInstrumental: false);
                 LyricsStatusOverlay.Visibility = Visibility.Visible;
-                LyricsStatusIcon.Text = "ðŸŽµ";
+                LyricsStatusIcon.Text = "\uD83C\uDFB5";
                 LyricsStatusText.Text = "Play music to see timed lyrics";
                 if (LyricsSongTitleText != null) LyricsSongTitleText.Text = "Ready to Play";
                 if (LyricsArtistText != null) LyricsArtistText.Text = "Play music to begin";
                 _kineticRenderer?.SetLyrics(null, "Ready to Play", "Play music to begin", Color.FromRgb(220, 20, 60), Color.FromRgb(255, 60, 150));
                 return;
             }
+
+            string thisSongKey = $"{track.Title.Trim()} - {track.Artist?.Trim() ?? ""}";
+            _loadingLyricsForSongKey = thisSongKey;
+            _kineticLyricsApplied = null;
 
             if (LyricsSongTitleText != null) LyricsSongTitleText.Text = track.Title;
             if (LyricsArtistText != null) LyricsArtistText.Text = string.IsNullOrWhiteSpace(track.Artist) ? "Unknown Artist" : track.Artist;
@@ -2687,7 +2759,7 @@ namespace LmenV2.Views
 
             try
             {
-                var lyrics = await LyricsService.Instance.GetLyricsAsync(track.Title, track.Artist, track.AlbumTitle ?? "", track.Duration, ct);
+                var lyrics = await LyricsService.Instance.GetLyricsAsync(track.Title, track.Artist ?? "", track.AlbumTitle ?? "", track.Duration, ct);
 
                 if (ct.IsCancellationRequested) return;
 
@@ -2702,18 +2774,18 @@ namespace LmenV2.Views
                 if (!hasLyrics || lyrics == null)
                 {
                     LyricsStatusOverlay.Visibility = Visibility.Visible;
-                    LyricsStatusIcon.Text = "ðŸ“œ";
+                    LyricsStatusIcon.Text = "\uD83D\uDCDC";
                     LyricsStatusText.Text = "Synced lyrics not found for this track";
-                    _kineticRenderer?.SetLyrics(null, track.Title, track.Artist, track.DominantColor, track.AccentColor);
+                    _kineticRenderer?.SetLyrics(null, track.Title, track.Artist ?? "Unknown Artist", track.DominantColor, track.SecondaryColor);
                     return;
                 }
 
                 if (lyrics.IsInstrumental)
                 {
                     LyricsStatusOverlay.Visibility = Visibility.Visible;
-                    LyricsStatusIcon.Text = "â™ª";
-                    LyricsStatusText.Text = "Instrumental â™ª";
-                    _kineticRenderer?.SetLyrics(null, track.Title, track.Artist, track.DominantColor, track.AccentColor);
+                    LyricsStatusIcon.Text = "\u266A";
+                    LyricsStatusText.Text = "Instrumental \u266A";
+                    _kineticRenderer?.SetLyrics(null, track.Title, track.Artist ?? "Unknown Artist", track.DominantColor, track.SecondaryColor);
                     return;
                 }
 
@@ -2726,9 +2798,11 @@ namespace LmenV2.Views
                         LyricsArtistText.Text = $"{art}  â€¢  {lyrics.Provider}";
                     }
                     BuildLyricLineViews(lyrics.Lines);
-                    Color dom = track.DominantColor;
-                    Color acc = track.AccentColor;
+                    Color dom = _customColorOverride ?? track.DominantColor;
+                    Color acc = track.SecondaryColor;
+                    _kineticLyricsApplied = lyrics;
                     _kineticRenderer?.SetLyrics(lyrics, track.Title ?? "Ready to Play", track.Artist ?? "Play music to begin", dom, acc);
+                    UpdateLyricBrushes(dom);
                 }
                 else if (!string.IsNullOrWhiteSpace(lyrics.PlainLyrics))
                 {
@@ -2740,9 +2814,11 @@ namespace LmenV2.Views
                         LyricsArtistText.Text = $"{art}  â€¢  {lyrics.Provider}";
                     }
                     BuildPlainLyricsView(lyrics.PlainLyrics);
-                    Color dom = track.DominantColor;
-                    Color acc = track.AccentColor;
+                    Color dom = _customColorOverride ?? track.DominantColor;
+                    Color acc = track.SecondaryColor;
+                    _kineticLyricsApplied = lyrics;
                     _kineticRenderer?.SetLyrics(lyrics, track.Title ?? "Ready to Play", track.Artist ?? "Play music to begin", dom, acc);
+                    UpdateLyricBrushes(dom);
                 }
 
                 UpdateLyricStageVisibility();
@@ -2757,7 +2833,14 @@ namespace LmenV2.Views
                 LyricsStatusOverlay.Visibility = Visibility.Visible;
                 LyricsStatusIcon.Text = "ðŸ“œ";
                 LyricsStatusText.Text = "Could not load lyrics for this track";
-                _kineticRenderer?.SetLyrics(null, track.Title, track.Artist, track.DominantColor, track.AccentColor);
+                _kineticRenderer?.SetLyrics(null, track.Title, track.Artist ?? "Unknown Artist", track.DominantColor, track.SecondaryColor);
+            }
+            finally
+            {
+                if (_loadingLyricsForSongKey == thisSongKey)
+                {
+                    _loadingLyricsForSongKey = null;
+                }
             }
         }
 
@@ -2805,6 +2888,25 @@ namespace LmenV2.Views
             {
                 LyricsTranslationStatusText.Text = text;
                 LyricsTranslationStatusText.Visibility = Visibility.Visible;
+                // Feedback must be seen: reveal the bottom bar and keep it
+                // alive for a few seconds instead of letting the idle fade
+                // swallow the message (why buttons seemed to do nothing).
+                RevealLyricsChrome();
+                _lyricsStatusTimer?.Stop();
+                if (_lyricsStatusTimer == null)
+                {
+                    _lyricsStatusTimer = new System.Windows.Threading.DispatcherTimer
+                    {
+                        Interval = TimeSpan.FromSeconds(4)
+                    };
+                    _lyricsStatusTimer.Tick += (s, ev) =>
+                    {
+                        _lyricsStatusTimer?.Stop();
+                        LyricsTranslationStatusText.Visibility = Visibility.Collapsed;
+                        LyricsTranslationStatusText.Text = "";
+                    };
+                }
+                _lyricsStatusTimer.Start();
             }
         }
 
@@ -2895,20 +2997,24 @@ namespace LmenV2.Views
                 LyricsStatusOverlay.Visibility = Visibility.Collapsed;
                 if (LyricsArtistText != null) LyricsArtistText.Text = artistLine;
                 BuildLyricLineViews(lyrics.Lines);
-                Color dom = _mediaService.CurrentTrack?.DominantColor ?? Color.FromRgb(220, 20, 60);
-                Color acc = _mediaService.CurrentTrack?.AccentColor ?? Color.FromRgb(255, 60, 150);
+                Color dom = _customColorOverride ?? _mediaService.CurrentTrack?.DominantColor ?? Color.FromRgb(220, 20, 60);
+                Color acc = _mediaService.CurrentTrack?.SecondaryColor ?? Color.FromRgb(255, 60, 150);
                 string title = _mediaService.CurrentTrack?.Title ?? "Ready to Play";
+                _kineticLyricsApplied = lyrics;
                 _kineticRenderer?.SetLyrics(lyrics, title, displayArtist, dom, acc);
+                UpdateLyricBrushes(dom);
             }
             else if (!string.IsNullOrWhiteSpace(lyrics.PlainLyrics))
             {
                 LyricsStatusOverlay.Visibility = Visibility.Collapsed;
                 if (LyricsArtistText != null) LyricsArtistText.Text = artistLine;
                 BuildPlainLyricsView(lyrics.PlainLyrics);
-                Color dom = _mediaService.CurrentTrack?.DominantColor ?? Color.FromRgb(220, 20, 60);
-                Color acc = _mediaService.CurrentTrack?.AccentColor ?? Color.FromRgb(255, 60, 150);
+                Color dom = _customColorOverride ?? _mediaService.CurrentTrack?.DominantColor ?? Color.FromRgb(220, 20, 60);
+                Color acc = _mediaService.CurrentTrack?.SecondaryColor ?? Color.FromRgb(255, 60, 150);
                 string title = _mediaService.CurrentTrack?.Title ?? "Ready to Play";
+                _kineticLyricsApplied = lyrics;
                 _kineticRenderer?.SetLyrics(lyrics, title, displayArtist, dom, acc);
+                UpdateLyricBrushes(dom);
             }
 
             UpdateLyricStageVisibility();
@@ -3367,7 +3473,7 @@ namespace LmenV2.Views
                         _lyricClock.Reset(ToTrackPosition(l.StartTime), _isPlaying);
                         _ = _mediaService.ChangePlaybackPositionAsync(ToTrackPosition(l.StartTime));
                         _isUserScrolledAway = false;
-                        if (SyncLyricsPillButton != null) SyncLyricsPillButton.Visibility = Visibility.Collapsed;
+            if (SyncLyricsPillButton != null) SyncLyricsPillButton.Visibility = Visibility.Collapsed;
                     }
                 };
 
@@ -3995,46 +4101,77 @@ namespace LmenV2.Views
 
         private void UpdateLyricBrushes(Color baseColor)
         {
-            Color vibrant = EnsureVibrantLegibility(baseColor);
+            // Derive rich album-hue dark-ink & accent brushes so plain/karaoke scroller
+            // text reads sharply against the luminous album-cover radial background.
+            LmenV2.Rendering.Kinetic.KineticPalette.RgbToHsl(baseColor, out double h, out double s, out _);
+            if (s < 0.14)
+            {
+                h = 0.74;
+                s = 0.55;
+            }
 
-            // Sung words: rich vibrant album color
-            _sungWordBrush = new SolidColorBrush(vibrant);
+            Color sungAccent = LmenV2.Rendering.Kinetic.KineticPalette.HslToRgb(h, Math.Clamp(s * 1.25, 0.78, 1.0), 0.42);
+            _sungWordBrush = new SolidColorBrush(sungAccent);
             _sungWordBrush.Freeze();
 
-            // Word currently being sung: luminous bright highlight (50% blend with white)
-            byte activeR = (byte)((vibrant.R + 255) / 2);
-            byte activeG = (byte)((vibrant.G + 255) / 2);
-            byte activeB = (byte)((vibrant.B + 255) / 2);
-            _activeWordBrush = new SolidColorBrush(Color.FromRgb(activeR, activeG, activeB));
+            Color activeInk = LmenV2.Rendering.Kinetic.KineticPalette.HslToRgb(h, 0.35, 0.11);
+            _activeWordBrush = new SolidColorBrush(activeInk);
             _activeWordBrush.Freeze();
 
-            // BitChord Held-note bloom effect for sustained words:
-            // GLOW_RADIUS = 6.dp, GLOW_ALPHA = 0.62f
             _heldWordBloomEffect = new System.Windows.Media.Effects.DropShadowEffect
             {
-                Color = vibrant,
-                BlurRadius = 6,
+                Color = sungAccent,
+                BlurRadius = 8,
                 ShadowDepth = 0,
-                Opacity = 0.62
+                Opacity = 0.35
             };
             _heldWordBloomEffect.Freeze();
 
-            // Words not yet reached: clean semi-translucent white
-            _unsungWordBrush = new SolidColorBrush(Color.FromArgb(90, 255, 255, 255));
+            Color inkBase = LmenV2.Rendering.Kinetic.KineticPalette.HslToRgb(h, 0.25, 0.16);
+            _unsungWordBrush = new SolidColorBrush(Color.FromArgb(145, inkBase.R, inkBase.G, inkBase.B));
             _unsungWordBrush.Freeze();
 
-            // Upcoming lines: soft white
-            _inactiveLineBrush = new SolidColorBrush(Color.FromArgb(95, 255, 255, 255));
+            _inactiveLineBrush = new SolidColorBrush(Color.FromArgb(135, inkBase.R, inkBase.G, inkBase.B));
             _inactiveLineBrush.Freeze();
 
-            // Past lines: subtle faded white
-            _pastLineBrush = new SolidColorBrush(Color.FromArgb(48, 255, 255, 255));
+            _pastLineBrush = new SolidColorBrush(Color.FromArgb(75, inkBase.R, inkBase.G, inkBase.B));
             _pastLineBrush.Freeze();
 
-            // Kinetic stage palette: two real album tones
+            // Luminous album-derived pastel radial theme (soft editorial Apple aesthetic, zero neon clipping)
+            Color staticCover = _mediaService.CurrentTrack?.DominantColor ?? baseColor;
+            Color radialBase = _latestMotionPalette is { } mp
+                ? Color.FromRgb(
+                    (byte)Math.Round(staticCover.R * 0.65 + mp.Dominant.R * 0.35),
+                    (byte)Math.Round(staticCover.G * 0.65 + mp.Dominant.G * 0.35),
+                    (byte)Math.Round(staticCover.B * 0.65 + mp.Dominant.B * 0.35))
+                : baseColor;
+            if (_customColorOverride.HasValue) radialBase = _customColorOverride.Value;
+
+            LmenV2.Rendering.Kinetic.KineticPalette.RgbToHsl(radialBase, out double rh, out double rs, out _);
+            if (rs < 0.14)
+            {
+                rh = 0.74;
+                rs = 0.48;
+            }
+
+            Color radCenter = LmenV2.Rendering.Kinetic.KineticPalette.HslToRgb(rh, Math.Clamp(rs * 0.14, 0.06, 0.18), 0.96);
+            Color radInner  = LmenV2.Rendering.Kinetic.KineticPalette.HslToRgb(rh, Math.Clamp(rs * 0.30, 0.16, 0.38), 0.89);
+            Color radMid    = LmenV2.Rendering.Kinetic.KineticPalette.HslToRgb(rh, Math.Clamp(rs * 0.54, 0.36, 0.58), 0.68);
+            Color radRim    = LmenV2.Rendering.Kinetic.KineticPalette.HslToRgb(rh, Math.Clamp(rs * 0.64, 0.44, 0.66), 0.49);
+            Color radOuter  = LmenV2.Rendering.Kinetic.KineticPalette.HslToRgb(rh, Math.Clamp(rs * 0.66, 0.46, 0.68), 0.34);
+
+            // The fullscreen lyrics stage ground is pure black (reference recap:
+            // rolling coral words on black). The radial gradient stops the album
+            // theme used to paint are gone from the XAML, so nothing animates
+            // here anymore; colors still flow to the kinetic palette below.
+
+            // Kinetic stage palette: two real album tones, with the live motion
+            // artwork palette taking priority over the static cover whenever present.
             if (_currentLyrics != null && _mediaService.CurrentTrack != null)
             {
-                _kineticRenderer?.SetLyrics(_currentLyrics, _mediaService.CurrentTrack.Title ?? "Ready to Play", _mediaService.CurrentTrack.Artist ?? "Play music to begin", baseColor, _mediaService.CurrentTrack.AccentColor);
+                Color kineticDominant = _latestMotionPalette?.Dominant ?? baseColor;
+                Color kineticSecondary = _latestMotionPalette?.Secondary ?? _mediaService.CurrentTrack.SecondaryColor;
+                _kineticRenderer?.SetPalette(kineticDominant, kineticSecondary);
             }
 
             // Invalidate active line index to immediately refresh colors on next frame
@@ -4062,7 +4199,7 @@ namespace LmenV2.Views
                 {
                     _userScrollResumeTimer.Stop();
                     _isUserScrolledAway = false;
-                    if (SyncLyricsPillButton != null)
+            if (SyncLyricsPillButton != null)
                     {
                         SyncLyricsPillButton.Visibility = Visibility.Collapsed;
                     }
@@ -4234,6 +4371,9 @@ namespace LmenV2.Views
             _albumVideoFrameTimer = null;
             _fullscreenVideoFrameTimer?.Stop();
             _fullscreenVideoFrameTimer = null;
+            _motionPaletteTimer?.Stop();
+            _motionPaletteTimer = null;
+            _latestMotionPalette = null;
 
             _isMotionAvailable = false;
             _currentMotionResult = null;
@@ -4285,6 +4425,7 @@ namespace LmenV2.Views
                 FullscreenCoverImage.Opacity = 1.0;
             }
 
+            ApplyStaticLyricsPalette();
             UpdateMotionButtonUI();
         }
 
@@ -4854,6 +4995,7 @@ namespace LmenV2.Views
                 }
             };
             _albumVideoFrameTimer.Start();
+            StartMotionPaletteSampling();
         }
 
         private void AlbumCoverVideo_MediaEnded(object sender, RoutedEventArgs e)
@@ -4876,6 +5018,8 @@ namespace LmenV2.Views
         {
             _albumVideoFrameTimer?.Stop();
             _albumVideoFrameTimer = null;
+            StopMotionPaletteSampling();
+            ApplyStaticLyricsPalette();
 
             if (TvMotionVideoBackdrop != null)
             {
@@ -4970,6 +5114,7 @@ namespace LmenV2.Views
                 }
             };
             _fullscreenVideoFrameTimer.Start();
+            StartMotionPaletteSampling();
         }
 
         private void FullscreenMotionVideo_MediaEnded(object sender, RoutedEventArgs e)
@@ -4992,6 +5137,7 @@ namespace LmenV2.Views
         {
             _fullscreenVideoFrameTimer?.Stop();
             _fullscreenVideoFrameTimer = null;
+            StopMotionPaletteSampling();
 
             if (MotionVideoBackdrop != null)
             {
@@ -5026,6 +5172,109 @@ namespace LmenV2.Views
                     FullscreenCoverImage.BeginAnimation(UIElement.OpacityProperty, null);
                     FullscreenCoverImage.Opacity = 1.0;
                 }
+
+                ApplyStaticLyricsPalette();
+            }
+
+        }
+
+        private void ApplyStaticLyricsPalette()
+        {
+            var track = _mediaService.CurrentTrack;
+            if (track == null) return;
+
+            // Motion artwork colors always win while they are available; the
+            // static cover palette is only the fallback.
+            if (_latestMotionPalette is { } motion)
+            {
+                ApplyLyricsPalette(motion.Dominant, motion.Secondary);
+                return;
+            }
+
+            Color dominant = _customColorOverride ?? track.DominantColor;
+            ApplyLyricsPalette(dominant, track.SecondaryColor);
+        }
+
+        private void ApplyLyricsPalette(Color dominant, Color accent)
+        {
+            UpdateLyricBrushes(dominant);
+            _kineticRenderer?.SetPalette(dominant, accent);
+        }
+
+        private void StartMotionPaletteSampling()
+        {
+            _motionPaletteTimer?.Stop();
+            _motionPaletteTimer = null;
+
+            if (_currentMotionResult == null) return;
+
+            _motionPaletteTimer = new System.Windows.Threading.DispatcherTimer
+            {
+                Interval = TimeSpan.FromMilliseconds(950)
+            };
+            _motionPaletteTimer.Tick += (s, e) => UpdateMotionLyricsPalette();
+            _motionPaletteTimer.Start();
+            UpdateMotionLyricsPalette();
+        }
+
+        private void StopMotionPaletteSampling()
+        {
+            _motionPaletteTimer?.Stop();
+            _motionPaletteTimer = null;
+            _latestMotionPalette = null;
+        }
+
+        private void UpdateMotionLyricsPalette()
+        {
+            if (_customColorOverride.HasValue) return;
+
+            MediaElement? video = null;
+            if (_isFullscreenMotionActive && FullscreenMotionVideo?.Source != null)
+            {
+                video = FullscreenMotionVideo;
+            }
+            else if (AlbumCoverVideo?.Source != null)
+            {
+                video = AlbumCoverVideo;
+            }
+
+            if (video == null || video.ActualWidth < 2 || video.ActualHeight < 2) return;
+
+            try
+            {
+                int width = Math.Clamp((int)Math.Round(video.ActualWidth), 64, 256);
+                int height = Math.Clamp((int)Math.Round(video.ActualHeight), 64, 256);
+                var frame = new RenderTargetBitmap(width, height, 96, 96, PixelFormats.Pbgra32);
+                frame.Render(video);
+                frame.Freeze();
+
+                var converted = new FormatConvertedBitmap(frame, PixelFormats.Bgra32, null, 0);
+                int stride = converted.PixelWidth * 4;
+                byte[] pixels = new byte[converted.PixelHeight * stride];
+                converted.CopyPixels(pixels, stride, 0);
+
+                int brightPixels = 0;
+                int sampledPixels = 0;
+                for (int i = 0; i < pixels.Length; i += 16)
+                {
+                    sampledPixels++;
+                    if (Math.Max(pixels[i], Math.Max(pixels[i + 1], pixels[i + 2])) > 18)
+                    {
+                        brightPixels++;
+                    }
+                }
+
+                // A not-yet-decoded MediaElement often captures as a black surface.
+                // Keep the normal cover palette until a real motion frame is available.
+                if (sampledPixels == 0 || brightPixels < Math.Max(1, sampledPixels / 100)) return;
+
+                var palette = ColorExtractionService.ExtractPalette(frame);
+                _latestMotionPalette = (palette.DominantColor, palette.SecondaryColor);
+                ApplyLyricsPalette(palette.DominantColor, palette.SecondaryColor);
+            }
+            catch (Exception ex)
+            {
+                App.Log($"[MotionArtwork] Motion palette sampling failed: {ex.Message}");
             }
         }
     }

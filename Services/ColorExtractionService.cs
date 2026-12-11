@@ -130,7 +130,7 @@ namespace LmenV2.Services
                     double hueDelta = Math.Abs(ch - dh);
                     if (hueDelta > 180.0) hueDelta = 360.0 - hueDelta;
 
-                    if (hueDelta >= 24.0 && cs >= 0.25 && cv >= 0.22)
+                    if (hueDelta >= 12.0 && cs >= 0.22 && cv >= 0.18)
                     {
                         secondaryCandidate = Color.FromRgb(cr, cg, cb);
                         break;

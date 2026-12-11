@@ -14,7 +14,7 @@ float4 main(float2 uv : TEXCOORD) : COLOR
     d.x *= Aspect;
 
     float r  = max(length(d), 0.0001);
-    float R  = 0.72;
+    float R  = 0.86;
     float rn = saturate(r / R);
 
     // Magnification falls off smoothly from the center to the rim.
@@ -24,7 +24,7 @@ float4 main(float2 uv : TEXCOORD) : COLOR
     float4 col = tex2D(implicitInputSampler, suv);
 
     // Soft glass falloff keeps the rim feeling curved rather than stretched flat.
-    float vig = 1.0 - 0.16 * rn * rn;
+    float vig = 1.0 - 0.14 * rn * rn;
     col.rgb *= vig;
 
     return col;
